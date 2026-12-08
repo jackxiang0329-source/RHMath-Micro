@@ -46,3 +46,12 @@
 - [本轮实测与错误修复](docs/progress/2026-12-08-MATHLIB-PROOF.md)
 
 Mathlib 4.19.0 真实核验八个一般性命题，无 sorryAx。32 类受控课程运算含三类多项式证明操作；已核实完整 86 项测试通过。MA-ProofBench 200 条实际数据完整性审计通过，但尚无模型证明成绩。未改变既有隐私和训练隔离原则。
+
+## 一般数学证明及语义规划
+- [外部本科博士证明搜索](docs/EXTERNAL-PROOF-SEARCH.zh-CN.md)
+- [一般多项式非负证明](docs/GENERAL-POLYNOMIAL-PROOF.zh-CN.md)
+- [一般线性方程组](docs/GENERAL-LINEAR-SYSTEM.zh-CN.md)
+- [本地数学语义规划](docs/ACADEMIC-PLANNER.zh-CN.md)
+- [真实实验审计](docs/progress/2026-12-08-GENERAL-PROOF-PLANNER.md)
+
+35 类受控运算，100/100 完整测试，48/48 课程专项。外部本科/博士固定策略基线 0/12，Mathlib 4.28 环境实际完成；语义规划仅返回待核验候选。真实 Qwen 规划实验仍在运行，未取得结果。
