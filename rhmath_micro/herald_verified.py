@@ -15,35 +15,58 @@ TACTIC=re.compile(r"(?:rfl|assumption|exact [\w.₀-₉α-ωΑ-Ω' ()⟨⟩,]+|(
 def proof_allowed(text):
     return isinstance(text,str) and 1<=len(text)<=320 and "\n" not in text and not FORBIDDEN.search(text) and bool(TACTIC.fullmatch(text.strip()))
 
-def prepare(r):
+def context(header):
+    if not isinstance(header,str) or len(header)>5000:raise ValueError("header budget")
+    lines=[x.strip() for x in header.splitlines() if x.strip()]
+    if not 1<=len(lines)<=50:raise ValueError("header lines")
+    imports=[];decls=[]
+    for line in lines:
+        if IMPORT.fullmatch(line) and not decls:
+            imports.append(line);continue
+        # 只允许声明式上下文；保留顺序，不删除上下文或篡改前提。
+        if re.fullmatch(r"open(?: scoped)?(?: [A-Za-z_][A-Za-z0-9_'.]*)+",line) or re.fullmatch(r"universes?(?: [A-Za-z_][A-Za-z0-9_']*)+",line):
+            decls.append(line);continue
+        if line.startswith("variable ") or line.startswith("variables "):
+            content=line.split(" ",1)[1]
+            if len(content)<=500 and not FORBIDDEN.search(content) and ":=" not in content and re.fullmatch(r"[\w\s:.,'(){}\[\]⦃⦄*→↔×+−∗≤≥=<>ℕℤℝℂ∀∈∣|!⁻¹ᵒᵈ-]+",content) and content[0] in "({[⦃":
+                decls.append(line);continue
+        raise ValueError("unsupported header declaration")
+    if not imports:raise ValueError("missing import")
+    return imports,decls
+
+def prepare_reason(r):
     meta,reason=inspect_row(r)
-    if reason or meta["topic"] not in TOPICS:return None
-    header=[x.strip() for x in r["header"].splitlines() if x.strip()]
-    if not 1<=len(header)<=12 or not all(IMPORT.fullmatch(x) for x in header):return None
+    if reason:return None,"initial_"+reason
+    if meta["topic"] not in TOPICS:return None,"other_topic"
+    try:imports,decls=context(r["header"])
+    except ValueError:return None,"header"
     stmt=r["formal_theorem"].strip()
-    if "\n" in stmt or len(stmt)>500:return None
+    if "\n" in stmt or len(stmt)>500:return None,"statement_shape"
     m=DECL.fullmatch(stmt)
-    if not m:return None
+    if not m:return None,"declaration"
     name,goal=m.groups()
-    if not goal or FORBIDDEN.search(goal) or not goal.count(":"):return None
-    # 不保留原 theorem 名称；目标类型、所有显式前提不作修改。
+    if not goal or FORBIDDEN.search(goal) or not goal.count(":"):return None,"goal"
     prefix=stmt.rsplit(":=",1)[0].strip()
     full=r["formal_proof"].strip()
-    if not full.startswith(prefix):return None
+    if not full.startswith(prefix):return None,"prefix"
     tail=re.fullmatch(r":=\s*by\s+(.+)",full[len(prefix):].strip())
-    if not tail:return None
+    if not tail:return None,"proof_shape"
     proof=tail[1].strip()
-    if not proof_allowed(proof) or re.search(r"(?<![\w.])"+re.escape(name)+r"(?![\w.])",proof):return None
-    module="\n".join(sorted(set(header)))
+    if not proof_allowed(proof):return None,"proof_grammar"
+    if re.search(r"(?<![\w.])"+re.escape(name)+r"(?![\w.])",proof):return None,"original_name"
+    module="\n".join(sorted(set(imports)))
     digest=hashlib.sha256(module.encode()).hexdigest()
-    # 同一完整导入组合不得同时出现在 train/dev；仍可能共享单个模块。
     partition="dev" if int(digest[:8],16)%5==0 else "train"
-    return dict(id=r["id"],topic=meta["topic"],partition=partition,header=module,goal=goal,proof=proof,
-        statement_sha256=meta["statement_sha256"],module_group=digest,source_name=name)
+    return dict(id=r["id"],topic=meta["topic"],partition=partition,header="\n".join(imports+decls),goal=goal,proof=proof,
+        statement_sha256=meta["statement_sha256"],module_group=digest,source_name=name),None
+
+def prepare(r):
+    return prepare_reason(r)[0]
 
 def lean_source(r,proof):
     if not proof_allowed(proof):raise ValueError("proof outside restricted grammar")
-    if not all(IMPORT.fullmatch(x) for x in r["header"].splitlines()) or FORBIDDEN.search(r["goal"]) or "\n" in r["goal"]:
+    context(r["header"])
+    if FORBIDDEN.search(r["goal"]) or "\n" in r["goal"]:
         raise ValueError("unsafe prepared statement")
     if re.search(r"(?<![\w.])"+re.escape(r["source_name"])+r"(?![\w.])",proof):raise ValueError("direct original theorem reference")
     return r["header"]+"\nset_option maxHeartbeats 100000\nset_option maxRecDepth 256\nset_option autoImplicit false\ntheorem rh_herald_checked "+r["goal"]+" := by\n  "+proof+"\n#print axioms rh_herald_checked\n"
@@ -63,14 +86,14 @@ def verify(r,proof,cwd,path):
     except subprocess.TimeoutExpired:return dict(status="timeout",seconds=time.monotonic()-start)
 
 def select(rows):
-    limits={"train":8,"dev":3};counts=Counter();selected=[];seen=set()
+    limits={"train":8,"dev":3};counts=Counter();selected=[];seen=set();rejected=Counter()
     for raw in rows:
-        r=prepare(raw)
-        if not r:continue
+        r,reason=prepare_reason(raw)
+        if not r:rejected[reason]+=1;continue
         k=(r["partition"],r["topic"]);d=r["statement_sha256"]
-        if counts[k]>=limits[k[0]] or d in seen:continue
+        if counts[k]>=limits[k[0]] or d in seen:rejected["cap_or_duplicate"]+=1;continue
         seen.add(d);counts[k]+=1;selected.append(r)
-    return selected
+    return selected,dict(rejected)
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--input",required=True);p.add_argument("--mathlib",required=True);p.add_argument("--out",required=True);a=p.parse_args()
@@ -78,7 +101,8 @@ def main():
     path=Path(a.input)
     if path.stat().st_size>100_000_000 or hashlib.sha256(path.read_bytes()).hexdigest()!=DATA_SHA:raise ValueError("frozen data digest mismatch")
     f=pq.ParquetFile(path)
-    rows=select(x for batch in f.iter_batches(batch_size=128,columns=FIELDS) for x in batch.to_pylist())
+    rows,rejected=select(x for batch in f.iter_batches(batch_size=128,columns=FIELDS) for x in batch.to_pylist())
+    print(json.dumps(dict(selected=len(rows),selection_rejections=rejected),ensure_ascii=False),flush=True)
     out=Path(a.out);out.mkdir(parents=True,exist_ok=True);accepted={"train":[],"dev":[]};attempts=[]
     with tempfile.TemporaryDirectory(prefix="herald-proof-") as d:
         file=Path(d)/"Goal.lean"
@@ -92,7 +116,7 @@ def main():
     if {r["module_group"] for r in accepted["train"]}&{r["module_group"] for r in accepted["dev"]}:raise RuntimeError("group overlap")
     for k,v in accepted.items():
         (out/(k+".jsonl")).write_text("".join(json.dumps(r,ensure_ascii=False)+"\n" for r in v),encoding="utf-8")
-    report=dict(total=len(rows),verified={k:len(v) for k,v in accepted.items()},topics=groups,eligible=eligible,
+    report=dict(total=len(rows),selection_rejections=rejected,verified={k:len(v) for k,v in accepted.items()},topics=groups,eligible=eligible,
       failures=dict(Counter(r["status"] for r in attempts)),attempts=attempts,scope="restricted formal proof only; no natural proof certification; Mathlib library may contain original theorem; related public development")
     (out/"admission.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print(json.dumps({k:v for k,v in report.items() if k!="attempts"},ensure_ascii=False),flush=True)

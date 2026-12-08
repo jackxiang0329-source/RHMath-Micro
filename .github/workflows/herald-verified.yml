@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/herald-verified.yml']
+    paths: ['.github/workflows/herald-verified.yml','rhmath_micro/herald_verified.py','tests/test_herald_verified.py']
 permissions:
   contents: read
 jobs:
