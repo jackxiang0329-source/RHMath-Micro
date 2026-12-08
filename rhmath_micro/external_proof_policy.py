@@ -25,13 +25,18 @@ def select(rows):
         try:source(r)
         except ValueError:continue
         groups.setdefault((r["split"],r["topic"]),r)
-    if len(groups)!=12:raise ValueError("missing eligible strata")
+    if not groups:raise ValueError("no eligible strata")
     return [groups[k] for k in sorted(groups)]
 
 def run(raw,cwd):
     inspect(raw)
     rows=[json.loads(line) for line in raw.decode().splitlines() if line.strip()]
     selected=select(rows);results=[]
+    all_strata={(r["split"],r["topic"]) for r in rows}
+    chosen_strata={(r["split"],r["topic"]) for r in selected}
+    excluded_strata=sorted(all_strata-chosen_strata)
+    if len(selected)!=10 or len(excluded_strata)!=2:raise ValueError("frozen eligible strata changed")
+    print(json.dumps(dict(selected_ids=[r["id"] for r in selected],excluded_strata=excluded_strata),ensure_ascii=False),flush=True)
     with tempfile.TemporaryDirectory(prefix="rhmath-proof-policy-") as d:
         path=Path(d)/"Goal.lean"
         for n,r in enumerate(selected):
@@ -53,7 +58,7 @@ def run(raw,cwd):
         for split in ("level1","level2","all"):
             a=[r[mode] for r in results if split=="all" or r["split"]==split]
             metrics[mode][split]=dict(total=len(a),verified=sum(r["status"]=="verified" for r in a),timeout=sum(r["status"]=="timeout" for r in a),seconds=sum(r["seconds"] for r in a))
-    return dict(metrics=metrics,ids=[r["id"] for r in results],rows=results,scope="new public stratified development subset, fixed heuristic vs fixed decomposition; not neural or secret test")
+    return dict(metrics=metrics,excluded_strata=excluded_strata,ids=[r["id"] for r in results],rows=results,scope="new public stratified development subset, fixed heuristic vs fixed decomposition; not neural or secret test")
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--input",required=True);p.add_argument("--mathlib",required=True);p.add_argument("--out",required=True);a=p.parse_args()

@@ -49,16 +49,20 @@ def rational_parts(expr,variable="x"):
     return a,b
 
 R=r"([+-]?\d{1,7}(?:/\d{1,7})?)"
-EX=r"([0-9xz+\-*/^(){}\\ .·×−⁰¹²³⁴⁵⁶⁷⁸⁹]{1,240})"
+EX=r"([0-9A-Za-z+\-*/^(){}\\ .·×−⁰¹²³⁴⁵⁶⁷⁸⁹]{1,240})"
 def text_answer(question):
     try:
         if not isinstance(question,str) or not 1<=len(question)<=1500:raise ValueError("question length")
         q=question.strip().replace("，",",").replace("；",";").replace("：",":").rstrip("。?？")
         # LaTeX 明确积分上下限及 dx。仅单变量；无额外题意时才匹配。
-        m=re.fullmatch(r"(?:求|计算)\s*\$?\\int_\{"+R+r"\}\^\{"+R+r"\}\s*"+EX+r"\s*d\s*x\s*\$?",q)
+        formula=re.fullmatch(r"(?:求|计算)\s*(.+)",q)
+        body=formula[1].strip() if formula else ""
+        if body.startswith("$") and body.endswith("$") and not body.startswith("$"):
+            body=body[1:-1].strip()
+        m=re.fullmatch(r"\\int_\{"+R+r"\}\^\{"+R+r"\}\s*"+EX+r"\s*(?:\\,)?\s*d\s*x",body)
         if m:
             a,b,expr=m[1],m[2],m[3].strip()
-            # 允许常见的积分记号 \,dx（EX 不含逗号，单独去除在下式）。
+            # 数学记号继续交给受控解析器检查。
             num,den=rational_parts(expr)
             if polynomial(den)==1:return academic.solve("polynomial_integral",dict(expr=num,a=a,b=b))
             return academic_extended.solve("rational_integral",dict(numerator=num,denominator=den,a=a,b=b))
