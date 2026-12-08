@@ -30,20 +30,31 @@ class ReasoningRepairTests(unittest.TestCase):
             only_errors(train, attempts)
 
     def test_order_prefers_math_and_stops_on_partial_reports(self):
-        rows = {"fast": dict(n=9, correct=1, answer_correct=1, incomplete=0, seconds=1),
-                "better": dict(n=9, correct=2, answer_correct=3, incomplete=1, seconds=100)}
+        rows = {"fast": dict(n=9, correct=1, answer_correct=1, parsed=3, incomplete=0, seconds=1),
+                "better": dict(n=9, correct=2, answer_correct=3, parsed=3, incomplete=1, seconds=100)}
         self.assertEqual(choose(rows, 9), "better")
+        with self.assertRaisesRegex(ValueError, "scorable"):
+            choose({key: {**r, "parsed": 0} for key, r in rows.items()}, 9)
         rows["fast"]["n"] = 8
         with self.assertRaises(ValueError):
             choose(rows, 9)
 
     def test_finished_first_line_survives_cutoff_without_claiming_complete_proof(self):
         self.assertEqual(score_response("Answer: 4\nThe proof", False, "4"),
-                         dict(parsed="4", answer_correct=True, correct=False))
+                         dict(parsed="4", answer_correct=True, conflicting=False, correct=False))
         self.assertIsNone(score_response("Answer: 4", False, "4")["parsed"])
         row = dict(key="radical-2", complete=False,
                    **score_response("Answer: 4\nThe proof", False, "3"))
         self.assertEqual(only_errors([make("radical", 2)], [row]), [make("radical", 2)])
+
+    def test_contradictory_first_answer_and_boxed_result(self):
+        response = "Answer: 3. Here is the justification. The number is " + r"\boxed{0}."
+        scored = score_response(response, True, "0")
+        self.assertTrue(scored["conflicting"])
+        self.assertFalse(scored["correct"])
+        self.assertIsNone(scored["parsed"])
+        self.assertTrue(score_response("Answer: 3. Justification follows.", True, "3")["correct"])
+        self.assertIsNone(score_response("Answer: 3.5", True, "3")["parsed"])
 
     def test_reuse_verifies_scores_against_frozen_questions(self):
         case = make("radical", 2)

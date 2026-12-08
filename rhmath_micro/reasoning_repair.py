@@ -5,12 +5,13 @@ import json
 import math
 import multiprocessing
 import random
+import re
 import time
 from fractions import Fraction
 from pathlib import Path
 
 from .local_training_guard import runtime_reason
-from .math_backbone_probe import MODELS, terminal
+from .math_backbone_probe import MODELS, RATIONAL, terminal
 from .reasoning_repair_data import serialise, splits
 from .resource_preflight import assess, snapshot
 from .training_gain import assess_gain
@@ -25,6 +26,7 @@ BASES = {
 MAX_NEW = 192
 MAX_CONTEXT = 512
 ANSWER_PREFIX = "Answer:"
+INLINE_ANSWER = re.compile(r"^Answer:\s*\$?(" + RATIONAL + r")\$?(?=\s*[.!。](?:\s|$))", re.I)
 
 
 def digest(data):
@@ -51,11 +53,16 @@ def prompt(tokenizer, question):
 def score_response(response, complete, answer):
     first, newline, _ = response.lstrip().partition("\n")
     first = first.replace("Answer: Answer:", "Answer:", 1)
-    value = terminal(first) if newline or complete else None
-    if value is None and complete:
-        value = terminal(response)
+    inline = INLINE_ANSWER.match(first)
+    if inline and (newline or complete or inline.end() + 1 < len(first)):
+        value = terminal(f"Answer: {inline[1]}")
+    else:
+        value = terminal(first) if newline or complete else None
+    final_value = terminal(response) if complete else None
+    conflicting = value is not None and final_value is not None and value != final_value
+    value = None if conflicting else value or final_value
     answer_correct = value is not None and Fraction(value) == Fraction(answer)
-    return dict(parsed=value, answer_correct=answer_correct,
+    return dict(parsed=value, answer_correct=answer_correct, conflicting=conflicting,
                 correct=bool(complete and answer_correct))
 
 
@@ -63,6 +70,7 @@ def summarise(rows):
     timings = sorted(row["seconds"] for row in rows)
     data = dict(n=len(rows), correct=sum(row["correct"] for row in rows),
                 answer_correct=sum(row["answer_correct"] for row in rows),
+                conflicting=sum(row["conflicting"] for row in rows),
                 incomplete=sum(not row["complete"] for row in rows),
                 parsed=sum(row["parsed"] is not None for row in rows),
                 seconds=sum(timings), tokens=sum(row["tokens"] for row in rows))
@@ -85,6 +93,8 @@ def only_errors(train, attempts):
 def choose(reports, expected):
     if not reports or any(report["n"] != expected for report in reports.values()):
         raise ValueError("incomplete base comparison")
+    if not any(report["parsed"] for report in reports.values()):
+        raise ValueError("no candidate produced a scorable answer")
     return min(reports, key=lambda name: (-reports[name]["correct"],
                                          -reports[name]["answer_correct"],
                                          reports[name]["incomplete"], reports[name]["seconds"]))
@@ -254,7 +264,9 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--minutes", type=int, choices=range(10, 31), default=25)
     p.add_argument("--allow-download", action="store_true")
-    p.add_argument("--reuse-screen", type=Path, help="复用上次公开选模与训练题生成归档")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--screen-only", action="store_true", help="完成选模与错误采集后归档")
+    mode.add_argument("--reuse-screen", type=Path, help="复用上次公开选模与训练题生成归档")
     a = p.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=False)
@@ -262,7 +274,7 @@ def main():
     manifest = {name: write(out/f"data-{name}.json", serialise(rows)) for name, rows in groups.items()}
     settings = dict(data_sha256=manifest, models=BASES, dtype="bfloat16",
                     max_new=MAX_NEW, max_context=MAX_CONTEXT, seed=42, threads=2,
-                    learning_rate=5e-5, protocol="answer-first, then proof")
+                    learning_rate=5e-5, protocol="answer-first, consistent exact answer")
     write(out/"manifest.json", dict(**settings, minutes=a.minutes,
                                    screening_reused=bool(a.reuse_screen)))
     exp = Experiment(out, a.minutes, a.allow_download)
@@ -320,7 +332,9 @@ def main():
         attempts = exp.evaluate(model, tok, training[:12], "mine")
     errors = only_errors(training, attempts)
     report.update(mined=summarise(attempts), confirmed_errors=[row.key for row in errors])
-    if not errors:
+    if a.screen_only:
+        report["status"] = "screened"
+    elif not errors:
         report["status"] = "insufficient_confirmed_errors"
     else:
         holdout = groups["transfer"] + groups["select"]
@@ -340,8 +354,12 @@ def main():
             report["status"] = "evaluated_development"
             for name in ("select", "transfer"):
                 keys = [case.key for case in groups[name]]
-                report[name] = assess_gain([r for r in before if r["key"] in keys],
-                                           [r for r in after if r["key"] in keys], keys)
+                result = assess_gain([r for r in before if r["key"] in keys],
+                                     [r for r in after if r["key"] in keys], keys)
+                if a.reuse_screen and name == "select" and result["decision"] == "speed_candidate":
+                    result["decision"] = "no_demonstrated_gain"
+                    result["reasons"].append("selection timings from different runs")
+                report[name] = result
     report["peak_rss_kib_linux"] = peak_memory()
     write(out/"metrics.json", report)
     print(json.dumps(dict(phase="report", **report), ensure_ascii=False), flush=True)

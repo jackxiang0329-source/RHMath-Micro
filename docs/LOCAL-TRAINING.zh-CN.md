@@ -63,6 +63,10 @@ python -m rhmath_micro.local_sft train --corpus ~/.rhmath-micro/private-train.js
 
 需要已缓存固定Qwen底座。CPU FP32/rank8/1024上下文、最多512步、会话60–3600秒；不截断目标，不联网、不打印私有文本，清单及权重仅非Git的 `~/.rhmath-micro`。输出 stage-NNNN/adapter 和阶段metrics.json，顶层metrics记录已保存步数。仅经独立评测合格父权重显式热启动；私有入口目前无独立能力评测和真实私有训练。
 
+## 开源底座选模与纠错
+
+`rhmath_micro.reasoning_repair --screen-only --out <新目录>` 对候选底座进行无工具选模，并保存选中模型在训练题上的实际错答。独立纠错会话使用 `--reuse-screen <选模产物目录> --out <新目录>`，重验数据摘要、题目顺序和逐题评分，仅用经核对的训练错题和正确推导更新。GitHub Actions 可手动选择 `screen` 或 `repair`，后者填写尚未过期的同仓库运行 ID 和完整产物名称。评分协议更新后应生成同版本的新选模产物。两种入口默认使用本地模型缓存，命令行显式加 `--allow-download` 时获取固定公开权重。
+
 ## 6. 待验收与历史来源
 
 Windows真实安装/运行、温度自动保护、精确恢复、独立权重择优、签名EXE、GPU真实训练与完整64K仍未验证或实现。以[实验账本](EXPERIMENT-LEDGER.zh-CN.md)更新真实结果。原[Windows说明](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/WINDOWS-TRAINER.zh-CN.md)、[双轨硬件保护](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/LOCAL-TRAINING.zh-CN.md)、[云端](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/CLOUD-TRAINING.zh-CN.md)、[有效学习](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/TRAINING-GAIN.zh-CN.md)、[私有SFT](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/LOCAL-SFT.zh-CN.md)原文保留。
