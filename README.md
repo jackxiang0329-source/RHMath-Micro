@@ -12,3 +12,13 @@
 - [非模板数学迁移开发评测](docs/TRANSFER-EVAL.zh-CN.md) · [DPO 与蒸馏审计](docs/progress/2026-12-08-A0004-DISTILL.md)
 
 保留 Scratch、Adapt、Hybrid、Distill。Qwen3-0.6B 与 MiniCPM5-1B 已真实 CPU LoRA 与 DPO，独立证书生成尚未改善；混合工具与受控中文路由均实测 300/300，仅限受控题型。累计 2600 条程序化课程、1200 对合成偏好（部分重合），另有 24 道非模板开发题。最新 35 项 Python 测试通过；Lean 4 个通用引理及 30 个闭合算术命题已真实通过，不能等同一般数学定理或竞赛证明。R1 教师采样在途，学生训练受质量及权利门槛限制。尚未证明竞赛能力、全域泛化、Windows 16GB 真机适配或超越 DeepSeek。
+
+## 当前产品目标：实用数学快而准
+
+优先中等难度、中学、大学与研究生已知理论难题，不以未解前沿猜想为验收。能以精确工具求解的题优先低延迟路径。
+- [实用数学研发总纲](docs/ACADEMIC-ROADMAP.zh-CN.md)
+- [中文课程数学入口](docs/ACADEMIC-USAGE.zh-CN.md)
+- [真实课程评测](docs/progress/2026-12-08-ACADEMIC-VERIFIED.md)
+- [自主微型策略研究](docs/TINY-PROOF-POLICY.zh-CN.md)
+
+首批 12 类受控运算，24/24 参考样例、7/7 超域拒答；热进程 P50 0.915 ms，P95 32.89 ms，仅 Linux 符号工具，不含神经模型、启动、自由题面识别；非通用研究生数学成绩。
