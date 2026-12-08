@@ -60,14 +60,21 @@ def evaluate(model,tok,rows,max_new=384):
         out.append(dict(key=r["key"],response_sha256=digest(raw.encode()),tokens=len(gen),seconds=time.monotonic()-t,**eval_score(raw,r["answer"],cut)))
     return dict(total=len(out),correct=sum(r["relaxed"] for r in out),strict=sum(r["strict"] for r in out),truncated=sum(r["truncated"] for r in out),tokens=sum(r["tokens"] for r in out),seconds=sum(r["seconds"] for r in out),rows=out)
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--blocked",required=True);p.add_argument("--out",required=True);p.add_argument("--scan",type=int,default=12000);p.add_argument("--audit-only",action="store_true");a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--blocked",required=True);p.add_argument("--out",required=True);p.add_argument("--scan",type=int,default=12000);p.add_argument("--audit-only",action="store_true");p.add_argument("--revision");a=p.parse_args()
     if not 100<=a.scan<=30000:raise ValueError("scan budget")
     from datasets import load_dataset
     blocked=blocked_keys(a.blocked)
-    ds=load_dataset(SOURCE,revision=REVISION,split="train_1M",streaming=True)
+    from huggingface_hub import HfApi
+    info=HfApi().dataset_info(SOURCE,revision=a.revision or "main")
+    revision=info.sha
+    if not isinstance(revision,str) or not re.fullmatch(r"[0-9a-f]{40}",revision):raise RuntimeError("invalid resolved revision")
+    card=info.card_data
+    if card is None or card.license!="cc-by-4.0":raise RuntimeError("dataset license changed or missing")
+    print(json.dumps(dict(resolved_revision=revision,license=card.license)),flush=True)
+    ds=load_dataset(SOURCE,revision=revision,split="train_1M",streaming=True)
     data,stats=select(itertools.islice(ds,a.scan),blocked)
     folder=Path(a.out);folder.mkdir(parents=True,exist_ok=True)
-    report=dict(source=SOURCE,revision=REVISION,license="CC-BY-4.0",split="train_1M",excluded_question_hashes=len(blocked),**stats,scope="teacher final-answer agreement; exact question separation only")
+    report=dict(source=SOURCE,revision=revision,license="CC-BY-4.0",split="train_1M",excluded_question_hashes=len(blocked),**stats,scope="teacher final-answer agreement; exact question separation only")
     (folder/"audit.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8");print(json.dumps(report),flush=True)
     if a.audit_only:return
     if len(data["train"])<96 or len(data["dev"])<8:raise RuntimeError("insufficient admitted examples")

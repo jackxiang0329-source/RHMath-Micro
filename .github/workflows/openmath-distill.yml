@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/openmath-distill.yml']
+    paths: ['.github/workflows/openmath-distill.yml','rhmath_micro/openmath_distill.py','tests/test_openmath_distill.py']
 permissions:
   contents: read
 jobs:
