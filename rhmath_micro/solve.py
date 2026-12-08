@@ -1,6 +1,6 @@
 """统一本地求解入口：受控文本、明确结构化数学任务、本地参考资料。"""
 import argparse,json,time
-from . import academic,academic_advanced,academic_text,routing,academic_extended,academic_high_text
+from . import academic,academic_advanced,academic_text,routing,academic_extended,academic_high_text,academic_composite
 
 BASE_OPERATIONS=frozenset(("polynomial_integral","polynomial_derivative","characteristic_polynomial","linear_system","least_squares","markov_stationary","quadratic_minimum","linear_ode","polynomial_division","polynomial_roots","rational_series","matrix_power"))
 
@@ -18,7 +18,8 @@ def solve_request(request,knowledge_db=None):
         op=request["operation"]
         if not isinstance(op,str):return finish(dict(status="unverified",source=None,reason="invalid operation"),"none")
         try:
-            if op in academic_extended.FIELDS:r=academic_extended.solve(op,request["parameters"])
+            if op in academic_composite.FIELDS:r=academic_composite.solve(op,request["parameters"])
+            elif op in academic_extended.FIELDS:r=academic_extended.solve(op,request["parameters"])
             elif op in academic_advanced.FIELDS:r=academic_advanced.solve(op,request["parameters"])
             elif op in BASE_OPERATIONS:r=academic.solve(op,request["parameters"])
             else:raise ValueError("unsupported operation")
