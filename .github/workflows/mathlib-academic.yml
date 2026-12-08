@@ -33,6 +33,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
           lake env lean "$GITHUB_WORKSPACE/lean/AcademicMathlib.lean" 2>&1 | tee "$GITHUB_WORKSPACE/artifacts/mathlib.log"
           if grep -E "sorryAx|declaration uses 'sorry'" "$GITHUB_WORKSPACE/artifacts/mathlib.log"; then exit 1; fi
+          python3 -c 'import re,sys; lines=open(sys.argv[1]).read().splitlines(); rows=[re.search(r"depends on axioms: \[([^\]]*)\]",x) for x in lines if x.startswith("\x27rh_") and "depends on axioms:" in x]; assert all(m and set(a.strip() for a in m[1].split(",") if a.strip()) <= {"propext","Classical.choice","Quot.sound"} for m in rows)' "$GITHUB_WORKSPACE/artifacts/mathlib.log"
           test "$(grep -Ec "'rh_[^']+' (depends on axioms|does not depend on any axioms)" "$GITHUB_WORKSPACE/artifacts/mathlib.log")" = 8
       - uses: actions/upload-artifact@v4
         if: always()

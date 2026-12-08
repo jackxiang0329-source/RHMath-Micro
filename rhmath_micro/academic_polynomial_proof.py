@@ -30,7 +30,7 @@ def parse(text):
             if isinstance(n.op,ast.Pow):
                 k=n.right
                 if not isinstance(k,ast.Constant) or type(k.value)is not int or not 0<=k.value<=8:raise ValueError("power bound")
-                if s.Poly(a,*VARS).total_degree()*k>8:raise ValueError("degree bound")
+                if s.Poly(a,*VARS).total_degree()*k.value>8:raise ValueError("degree bound")
                 return check(a**k.value)
             b=visit(n.right)
             if isinstance(n.op,ast.Add):return check(a+b)

@@ -36,10 +36,10 @@ theorem rh_norm_lipschitz {E : Type*} [SeminormedAddCommGroup E] (x y : E) :
 
 theorem rh_linear_bound {E : Type*} [SeminormedAddCommGroup E]
     [NormedSpace ℝ E] (x y : E) (a b : ℝ) :
-    ‖a • x + b • y‖ ≤ |a|*‖x‖ + |b|*‖y‖ := by
+    ‖a • x + b • y‖ ≤ |a| * ‖x‖ + |b| * ‖y‖ := by
   calc
     ‖a • x + b • y‖ ≤ ‖a • x‖ + ‖b • y‖ := norm_add_le _ _
-    _ = |a|*‖x‖ + |b|*‖y‖ := by rw [norm_smul, norm_smul, Real.norm_eq_abs, Real.norm_eq_abs]
+    _ = |a| * ‖x‖ + |b| * ‖y‖ := by rw [norm_smul, norm_smul, Real.norm_eq_abs, Real.norm_eq_abs]
 
 theorem rh_hom_kernel_mul {G H : Type*} [Group G] [Group H]
     (f : G →* H) (x y : G) (hx : f x = 1) (hy : f y = 1) :
