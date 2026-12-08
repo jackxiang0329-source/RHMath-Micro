@@ -1,0 +1,60 @@
+name: Continued verified mathematical proof training
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/herald-expand.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Confirm fixed source runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api repos/${{ github.repository }}/actions/artifacts/16150890117 --jq .digest)" = sha256:a903ca28e064398c320b9ea22f772c930eecf439a0c9300d1b4063e8ae359db3
+          test "$(gh api repos/${{ github.repository }}/actions/artifacts/16148084703 --jq .digest)" = sha256:a416096659ad481b2e47806692652e4e995d90eb34b1163490e72716008f84ee
+      - uses: actions/download-artifact@v4
+        with:
+          name: herald-verified-5fa3137316c4c33f4322f86a871e2b929c939c4a
+          run-id: 48019597385
+          github-token: ${{ github.token }}
+          path: artifacts/source
+      - uses: actions/download-artifact@v4
+        with:
+          name: herald-adapt-76a66313c16923aca911ff4b994819245c54ba78
+          run-id: 48020461263
+          github-token: ${{ github.token }}
+          path: artifacts/model
+      - run: python -m unittest discover -s tests -p 'test_herald_expand.py' -v
+      - run: python -m pip install pyarrow==19.0.1
+      - name: Install pinned original Mathlib
+        run: |
+          curl -fsSL https://elan.lean-lang.org/elan-init.sh -o /tmp/elan-init.sh
+          sh /tmp/elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          git clone --depth 1 --branch v4.11.0 https://github.com/leanprover-community/mathlib4.git "$RUNNER_TEMP/mathlib11"
+          test "$(git -C "$RUNNER_TEMP/mathlib11" rev-parse HEAD)" = 20c73142afa995ac9c8fb80a9bb585a55ca38308
+      - name: Fetch cache
+        working-directory: ${{ runner.temp }}/mathlib11
+        run: lake exe cache get
+      - run: curl -fsSL --retry 2 --max-time 120 --max-filesize 100000000 https://huggingface.co/datasets/FrenzyMath/Herald_proofs/resolve/2d31b459df74d730bff85682de237d894b4eecfa/data/train-00000-of-00001.parquet -o "$RUNNER_TEMP/herald.parquet"
+      - run: python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -r requirements-compare.txt
+      - run: python -m rhmath_micro.herald_expand --input "$RUNNER_TEMP/herald.parquet" --source artifacts/source --adapter artifacts/model --mathlib "$RUNNER_TEMP/mathlib11" --out artifacts/expanded
+      - uses: actions/upload-artifact@v4
+        with:
+          name: herald-expand-${{ github.sha }}
+          path: artifacts/expanded/
+          if-no-files-found: error
+          retention-days: 14
