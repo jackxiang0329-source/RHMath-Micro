@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/knowledge-index.yml','rhmath_micro/knowledge_index.py','tests/test_knowledge_index.py']
+    paths: ['.github/workflows/knowledge-index.yml','rhmath_micro/knowledge_index.py','tests/test_knowledge*.py']
 permissions:
   contents: read
 jobs:
@@ -15,4 +15,4 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m unittest discover -s tests -p 'test_knowledge_index.py' -v
+      - run: python -m unittest discover -s tests -p 'test_knowledge*.py' -v

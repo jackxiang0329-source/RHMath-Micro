@@ -29,7 +29,7 @@ def local_dir():
     return (Path.home()/".rhmath-micro").resolve()
 
 def validate_source(entry):
-    if not isinstance(entry,dict) or set(entry)!={"root","revision","id","rights_reviewed","include_prefixes"}:
+    if not isinstance(entry,dict) or not {"root","revision","id","rights_reviewed","include_prefixes"}<=set(entry) or set(entry)-{"root","revision","id","rights_reviewed","include_prefixes","json_fields"}:
         raise ValueError("invalid local source manifest")
     if entry["rights_reviewed"] is not True:raise ValueError("rights review required")
     if not isinstance(entry["id"],str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}",entry["id"]):raise ValueError("source id")
@@ -42,10 +42,42 @@ def validate_source(entry):
     if not isinstance(prefixes,list) or not prefixes or len(prefixes)>100:raise ValueError("explicit include prefixes required")
     for p in prefixes:
         if not isinstance(p,str) or not p or p.startswith("/") or "\\" in p or any(x in ("",".","..") for x in p.split("/")):raise ValueError("unsafe prefix")
+    validate_json_fields(entry.get("json_fields",[]))
     return root,rev,prefixes
 
-def allowed(path,prefixes):
-    return PurePosixPath(path).suffix.lower() in ALLOWED and not DENY.search(path) and any(path==p or path.startswith(p+"/") for p in prefixes)
+def validate_json_fields(fields):
+    """显式路径选择；* 只遍历数组，禁止通配对象键或隐式递归。"""
+    if not isinstance(fields,list) or len(fields)>30:raise ValueError("invalid JSON field selectors")
+    for path in fields:
+        if not isinstance(path,list) or not 1<=len(path)<=8 or any(not isinstance(k,str) or not 1<=len(k)<=80 or k in (".","..") or "/" in k for k in path):
+            raise ValueError("invalid JSON selector")
+
+def json_sections(body,fields):
+    """从批准的 JSON 字段提取文字，保留 JSON Pointer；不执行其中任何内容。"""
+    validate_json_fields(fields)
+    data=json.loads(body)
+    def escape(k):return str(k).replace("~","~0").replace("/","~1")
+    def walk(v,steps,ptr):
+        if not steps:
+            if isinstance(v,str) and v.strip():yield ptr,v
+            return
+        key,*rest=steps
+        if key=="*" and isinstance(v,list):
+            for i,x in enumerate(v):
+                yield from walk(x,rest,ptr+"/"+str(i))
+        elif key!="*" and isinstance(v,dict) and key in v:
+            yield from walk(v[key],rest,ptr+"/"+escape(key))
+    seen=set();count=0
+    for path in fields:
+        for ptr,v in walk(data,path,""):
+            if ptr in seen:continue
+            count+=1
+            if count>2000:raise ValueError("too many selected JSON fields")
+            seen.add(ptr);yield ptr,v
+
+def allowed(path,prefixes,json_fields=()):
+    suffixes=ALLOWED|({".json"} if json_fields else set())
+    return PurePosixPath(path).suffix.lower() in suffixes and not DENY.search(path) and any(path==p or path.startswith(p+"/") for p in prefixes)
 
 def build(entries,db,max_files=2000,max_bytes=30_000_000):
     if not isinstance(entries,list) or not 1<=len(entries)<=100:raise ValueError("source count")
@@ -63,13 +95,13 @@ def build(entries,db,max_files=2000,max_bytes=30_000_000):
     seen=set()
     con=sqlite3.connect(db)
     try:
-        con.execute("CREATE VIRTUAL TABLE kb USING fts5(tokens, body UNINDEXED, source UNINDEXED, revision UNINDEXED, path UNINDEXED, offset UNINDEXED, sha256 UNINDEXED, tokenize='unicode61')")
+        con.execute("CREATE VIRTUAL TABLE kb USING fts5(tokens, body UNINDEXED, source UNINDEXED, revision UNINDEXED, path UNINDEXED, offset UNINDEXED, sha256 UNINDEXED, pointer UNINDEXED, tokenize='unicode61')")
         for e,root,rev,prefixes in sources:
             for item in git(root,"ls-tree","-r","-z",rev).split(b"\0"):
                 if not item:continue
                 meta,path=item.split(b"\t",1);mode,kind,sha=meta.decode().split()
                 path=path.decode("utf-8",errors="replace")
-                if mode not in ("100644","100755") or kind!="blob" or not allowed(path,prefixes):continue
+                if mode not in ("100644","100755") or kind!="blob" or not allowed(path,prefixes,e.get("json_fields",[])):continue
                 if count>=max_files or used>=max_bytes:break
                 size=int(git(root,"cat-file","-s",sha))
                 if not 0<size<=500_000 or used+size>max_bytes:skipped+=1;continue
@@ -78,9 +110,15 @@ def build(entries,db,max_files=2000,max_bytes=30_000_000):
                 if digest in seen:skipped+=1;continue
                 try:body=raw.decode("utf-8")
                 except UnicodeDecodeError:skipped+=1;continue
+                if PurePosixPath(path).suffix.lower()==".json":
+                    try:sections=list(json_sections(body,e.get("json_fields",[])))
+                    except (ValueError,RecursionError):skipped+=1;continue
+                    if not sections:skipped+=1;continue
+                else:sections=[("",body)]
                 seen.add(digest);count+=1;used+=len(raw)
-                for offset,part in chunks(body):
-                    con.execute("INSERT INTO kb VALUES(?,?,?,?,?,?,?)",(" ".join(terms(part)),part,e["id"],rev,path,offset,digest));parts+=1
+                for pointer,section in sections:
+                    for offset,part in chunks(section):
+                        con.execute("INSERT INTO kb VALUES(?,?,?,?,?,?,?,?)",(" ".join(terms(part)),part,e["id"],rev,path,offset,digest,pointer));parts+=1
         con.commit()
     except BaseException:
         con.close();db.unlink(missing_ok=True);raise
@@ -96,9 +134,11 @@ def search(db,question,k=5):
     match=" OR ".join('"'+t.replace('"','""')+'"' for t in keys)
     con=sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)
     try:
-        rows=con.execute("SELECT body,source,revision,path,offset,sha256,bm25(kb) FROM kb WHERE kb MATCH ? ORDER BY bm25(kb),rowid LIMIT ?",(match,k)).fetchall()
+        columns={r[1] for r in con.execute("PRAGMA table_info(kb)")}
+        pointer="pointer" if "pointer" in columns else "''"
+        rows=con.execute(f"SELECT body,source,revision,path,offset,sha256,{pointer},bm25(kb) FROM kb WHERE kb MATCH ? ORDER BY bm25(kb),rowid LIMIT ?",(match,k)).fetchall()
     finally:con.close()
-    return [dict(zip(("excerpt","source","revision","path","offset","sha256","rank"),r)) for r in rows]
+    return [dict(zip(("excerpt","source","revision","path","offset","sha256","pointer","rank"),r)) for r in rows]
 
 def main():
     p=argparse.ArgumentParser();sub=p.add_subparsers(dest="cmd",required=True)
