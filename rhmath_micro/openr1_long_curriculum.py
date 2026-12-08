@@ -17,7 +17,9 @@ def trace_text(raw):
     if not isinstance(raw,str) or not 120<=len(raw)<=150000:return None
     raw=raw.strip()
     # 仅允许一个明确的思考结束边界，保留其前后数学内容，不截断推导。
-    if raw.startswith("<think>"):raw=raw[len("<think>"):].lstrip()
+    if raw.startswith("<think>"):
+        if raw.count("</think>")!=1:return None
+        raw=raw[len("<think>"):].lstrip()
     if raw.count("</think>")==1:
         reasoning,final=raw.split("</think>")
         if not reasoning.strip() or not final.strip():return None
@@ -83,7 +85,8 @@ def choose_fit(groups,tok):
         train.extend(selected)
     dev=[]
     for b in ("256-1023","1024-2047"):
-        dev.extend(groups.get(("dev",b),[])[:2])
+        valid=[r for r in groups.get(("dev",b),[]) if len(tok.encode(prompt(tok,r["question"]),add_special_tokens=False))<=768]
+        dev.extend(valid[:2])
     counts=Counter(r["bucket"] for r,_ in train)
     eligible=len(train)==16 and len(counts)==2 and len(dev)==4 and len({r["bucket"] for r in dev})==2
     if {r["key"] for r,_ in train}&{r["key"] for r in dev}:raise RuntimeError("partition overlap")
