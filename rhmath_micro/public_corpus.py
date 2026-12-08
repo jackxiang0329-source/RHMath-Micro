@@ -157,7 +157,15 @@ def verified_window(folder,expected_sha,offset):
                 if i<offset:continue
                 r=json.loads(line)
                 if r["position"]!=i or qkey(r["question"])!=r["key"] or int(r["key"][:8],16)%5==0 or hashlib.sha256(r["solution"].encode()).hexdigest()!=r["solution_sha256"] or terminal(r["solution"])!=r["answer"]:raise ValueError("corpus record mismatch")
-                if r["origin"] not in SOURCES or r["origin"] not in m["sources"]:raise ValueError("corpus source")
+                if r["origin"] not in m["sources"]:raise ValueError("corpus source")
+                from .data_center import CATALOG
+                kind=r["origin"];meta=m["sources"][kind]
+                if kind=="private":
+                    if meta!={"dataset":"local-reviewed-git","revision":"local","license":"human-reviewed"} or r.get("tier")!="human_attested":raise ValueError("private corpus source")
+                elif kind in CATALOG:
+                    name,rev,license,_=CATALOG[kind]
+                    if meta.get("dataset")!=name or meta.get("license")!=license or not re.fullmatch("[0-9a-f]{40}",meta.get("revision","")) or (rev and meta["revision"]!=rev):raise ValueError("corpus source identity")
+                else:raise ValueError("unknown corpus source")
                 yield dict(key=r["key"],question=r["question"],target=r["solution"]+"\nAnswer: "+r["answer"],answer=r["answer"],domain="teacher",position=i,origin=r["origin"])
     return rows(),m
 

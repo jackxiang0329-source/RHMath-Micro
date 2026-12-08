@@ -25,9 +25,12 @@ def pointer(obj,p):
         else:raise ValueError("invalid pointer")
     return obj
 
-def build(entries,output,excluded_questions=()):
+def build(entries,output,excluded_questions=(),output_root=None):
     if not isinstance(entries,list) or not 1<=len(entries)<=5000:raise ValueError("entry count")
-    out=private_path(output)
+    if output_root is None:out=private_path(output)
+    else:
+        root=Path(output_root).resolve();out=Path(output).resolve()
+        if root==out or not out.is_relative_to(root) or any((a/".git").exists() for a in (out,*out.parents)):raise ValueError("private output boundary")
     if out.exists():raise ValueError("choose new output")
     seen={sha(norm(q).encode()) for q in excluded_questions}
     # 公开推理开发集与旧规划评测都明确排除；近似污染仍须人工审核。

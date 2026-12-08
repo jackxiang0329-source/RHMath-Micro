@@ -61,9 +61,9 @@ def prepare(root):
 
 def plan(root):
     corpus=corpus_dir(root);m=read(corpus/"manifest.json")
-    from .public_corpus import verified_window
+    if m.get("plan_steps",PLAN_STEPS) not in (256,1024):raise ValueError("训练窗口计划")
     # 校验完整语料SHA；训练进程再核验一次，防止更换文件导致恢复错误。
-    return dict(schema=1,corpus_sha256=m["sha256"],steps=PLAN_STEPS,base="math",dtype="bfloat16",context=1024,threads=2,offset=0)
+    return dict(schema=1,corpus_sha256=m["sha256"],steps=m.get("plan_steps",PLAN_STEPS),base="math",dtype="bfloat16",context=1024,threads=2,offset=0)
 
 def newest_stage(root,p):
     """只选同计划完整阶段；不因发现坏断点而静默退回原始底座。"""
@@ -104,10 +104,12 @@ def main():
         prepare(a.prepare);return
     import tkinter as tk
     from tkinter import ttk,filedialog,messagebox
-    win=tk.Tk();win.title("RHMath-Micro | 便携数学训练工作站");win.geometry("900x680");win.minsize(780,600)
+    win=tk.Tk();win.title("RHMath-Micro | 便携数学训练工作站");win.geometry("980x800");win.minsize(800,680)
     root_var=tk.StringVar(value=str(default_root()));download=tk.BooleanVar(value=False)
     status=tk.StringVar(value="请选择存储目录。首次需联网准备公开语料和下载数学底座。")
     progress=tk.StringVar(value="已保存训练：未检查")
+    data_status=tk.StringVar(value="数据中心：未扫描")
+    teacher=tk.BooleanVar(value=False);private=tk.BooleanVar(value=False)
     state=dict(proc=None,lock=None,log=None,offset=0,stop=None,kind=None,root=None,logpath=None)
     frame=ttk.Frame(win,padding=16);frame.pack(fill="both",expand=True)
     ttk.Label(frame,text="RHMath-Micro",font=("Segoe UI",22,"bold")).pack(anchor="w")
@@ -121,7 +123,12 @@ def main():
             if path:root_var.set(path);refresh()
     browse=ttk.Button(rootrow,text="选择目录",command=choose);browse.pack(side="left",padx=6)
     ttk.Checkbutton(frame,text="允许首次联网下载公开数据与固定Qwen2.5-Math-1.5B模型（无付费API）",variable=download).pack(anchor="w")
-    ttk.Label(frame,textvariable=progress,font=("Segoe UI",12,"bold")).pack(anchor="w",pady=(12,2))
+    ttk.Label(frame,text="数学数据中心 · 目标：全部公开训练分片",font=("Segoe UI",12,"bold")).pack(anchor="w",pady=(10,0))
+    ttk.Label(frame,text="OpenMathInstruct-2 / OpenR1-Math-220k / NuminaMath-CoT / MetaMathQA / MathInstruct / 本地审核仓库",wraplength=900).pack(anchor="w")
+    ttk.Label(frame,textvariable=data_status,wraplength=900).pack(anchor="w")
+    ttk.Checkbutton(frame,text="允许教师自带终答的候选进入冻结窗口（未独立验证）",variable=teacher).pack(anchor="w")
+    ttk.Checkbutton(frame,text="允许已人工审核的私有题解进入冻结窗口（权重不得公开上传）",variable=private).pack(anchor="w")
+    ttk.Label(frame,textvariable=progress,font=("Segoe UI",12,"bold")).pack(anchor="w",pady=(8,2))
     bar=ttk.Progressbar(frame,maximum=PLAN_STEPS,mode="determinate");bar.pack(fill="x")
     ttk.Label(frame,textvariable=status,wraplength=820).pack(anchor="w",pady=10)
     logframe=ttk.Frame(frame);logframe.pack(fill="both",expand=True)
@@ -136,10 +143,12 @@ def main():
     def refresh():
         try:
             r=root()
+            from .data_center import stats
+            ds=stats(r);data_status.set(" | ".join(f"{k}: {v['complete']}/{v['total']}片, 扫描{v['scanned']:,}, 准入{ds.get('accepted',{}).get(k,0):,}" for k,v in ds.get("shards",{}).items())+f" | 私有准入{ds.get('accepted',{}).get('private',0):,}" if ds else "数据中心：未扫描")
             if not corpus_dir(r).is_dir():
                 progress.set("公开语料：未准备");bar["value"]=0;return
             p=plan(r);st,n,t=newest_stage(r,p)
-            progress.set(f"语料已准备 | 已保存 {n}/{p['steps']} 步 · {t:,} 监督Token（尚未验收）");bar["value"]=n
+            progress.set(f"语料已准备 | 已保存 {n}/{p['steps']} 步 · {t:,} 监督Token（尚未验收）");bar["maximum"]=p["steps"];bar["value"]=n
         except Exception as exc:status.set("进度检查失败："+str(exc))
     def release():
         if state["log"]:state["log"].close();state["log"]=None
@@ -148,12 +157,21 @@ def main():
             except OSError as e:append("\n锁清理失败："+str(e)+"\n")
             state["lock"]=None
         entry.configure(state="normal");browse.configure(state="normal")
-    def launch(kind):
+    def launch(kind,manifest=None):
         if state["proc"] is not None:return
         try:
             r=root();info=preflight(r)
             tag=str(time.time_ns());out=r/"runs"/("run-"+tag);stop=r/"runs"/("stop-"+tag+".flag")
-            if kind=="prepare":
+            if kind in ("scan","freeze","private"):
+                if kind=="scan" and not download.get():raise ValueError("扫描公开数据需要允许联网")
+                args=[sys.executable,"-u","-m","rhmath_micro.data_center",kind,"--root",str(r),"--stop",str(stop)]
+                if kind=="private":
+                    if not manifest:raise ValueError("请选择人工审核清单")
+                    args.extend(["--manifest",str(manifest)])
+                if kind=="freeze":
+                    if teacher.get():args.append("--include-teacher")
+                    if private.get():args.append("--include-private")
+            elif kind=="prepare":
                 if not download.get():raise ValueError("首次准备语料需要勾选允许联网下载")
                 if corpus_dir(r).exists():raise ValueError("已有语料，无需重复下载")
                 args=[sys.executable,"-u","-m","rhmath_micro.portable_trainer","--prepare",str(r)]
@@ -169,7 +187,7 @@ def main():
             state.update(kind=kind,root=r,stop=stop,logpath=lf,offset=0)
             state["proc"]=subprocess.Popen(args,stdout=state["log"],stderr=subprocess.STDOUT,env=child_env(r),cwd=Path(__file__).resolve().parents[1])
             entry.configure(state="disabled");browse.configure(state="disabled")
-            status.set("正在准备公开语料…" if kind=="prepare" else "训练已启动；先加载模型，再显示真实更新日志。")
+            status.set("正在执行数据中心任务…" if kind!="train" else "训练已启动；先加载模型，再显示真实更新日志。")
             append("\n会话："+tag+"\n")
         except Exception as exc:
             if state["proc"] is None:release()
@@ -181,9 +199,9 @@ def main():
         except Exception as exc:status.set(str(exc))
     def stop():
         if state["proc"] is not None:
-            if state["kind"]=="prepare":
-                status.set("语料准备未提供安全暂停，请等待当前下载/筛选完成；不要拔盘。");return
-            try:state["stop"].touch(exist_ok=True);status.set("已请求安全停止；完成当前步骤并保存断点后退出。")
+            if state["kind"] in ("prepare","freeze","private"):
+                status.set("当前任务未提供安全暂停，请等待事务完成；不要拔盘。");return
+            try:state["stop"].touch(exist_ok=True);status.set("已请求安全停止；当前下载或训练步骤结束、提交断点后退出。")
             except OSError as exc:status.set("无法写入停止标志："+str(exc))
     def poll():
         proc=state["proc"]
@@ -200,9 +218,14 @@ def main():
                 refresh()
         win.after(1000,poll)
     buttons=ttk.Frame(frame);buttons.pack(fill="x",pady=10)
-    for title,fn in (("硬件预检",check),("准备公开语料",lambda:launch("prepare")),("开始 / 继续训练",lambda:launch("train")),("保存并停止",stop)):
+    def import_manifest():
+        if state["proc"] is not None:return
+        f=filedialog.askopenfilename(filetypes=[("审核JSON清单","*.json")])
+        if f and messagebox.askyesno("私有资料","确认清单中的题解均已数学及权利审核？私有数据和权重不应上传。"):launch("private",f)
+    for title,fn in (("硬件预检",check),("下载 / 续扫全部",lambda:launch("scan")),("导入自有仓库清单",import_manifest),("冻结训练窗口",lambda:launch("freeze")),("开始 / 继续训练",lambda:launch("train")),("保存并停止",stop)):
         ttk.Button(buttons,text=title,command=fn).pack(side="left",padx=(0,6))
-    ttk.Label(frame,text="训练不等于能力提升；完成计划后另行独立评测。训练期间不要休眠或拔出移动硬盘。",wraplength=820).pack(anchor="w")
+    ttk.Button(frame,text="快速试训：准备2000条公开语料（不扫描全部）",command=lambda:launch("prepare")).pack(anchor="w")
+    ttk.Label(frame,text="全部扫描不等于全部训练。冻结窗口不覆盖旧断点；完成计划后需独立评测。不要休眠或拔出移动硬盘。",wraplength=900).pack(anchor="w")
     def close():
         if state["proc"] is not None:messagebox.showinfo("会话运行中","请先安全停止训练或等待语料准备结束。");return
         win.destroy()

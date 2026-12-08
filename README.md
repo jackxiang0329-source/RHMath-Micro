@@ -37,3 +37,5 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\windows\install-loca
 
 ## 数学能力与高速推理同步主线
 GGUF量化、llama.cpp CPU推理、短推理蒸馏、量化前后数学能力对照均列P0，详见[研发总纲](docs/DEVELOPMENT.zh-CN.md)与[训练手册](docs/LOCAL-TRAINING.zh-CN.md)。真实数学正确率及完整证明优先，速度不以省略必要推导换取；当前量化性能尚待实际评测。
+
+便携数据中心：`START-TRAINING.bat` → 选择移动硬盘目录 → 下载/续扫全部 → 冻结训练窗口 → 开始/继续训练；五个公开源及人工审核自有仓库入口，逐批事务续扫，详见本地训练手册。全库扫描不等于全库已训练。
