@@ -90,6 +90,7 @@ def main():
     p.add_argument("--minutes",type=int,default=30);p.add_argument("--eval-tokens",type=int,default=512)
     p.add_argument("--out",required=True);p.add_argument("--allow-download",action="store_true")
     p.add_argument("--parent-adapter");p.add_argument("--parent-manifest")
+    p.add_argument("--checkpoint-state",action="store_true");p.add_argument("--resume-stage");p.add_argument("--session-steps",type=int)
     p.add_argument("--local-guard",action="store_true");p.add_argument("--stop-file");p.add_argument("--dev-per-topic",type=int,choices=(1,2),default=2)
     p.add_argument("--threads",type=int,choices=(2,4),default=2)
     p.add_argument("--train-seed",type=int,default=42)
@@ -98,6 +99,9 @@ def main():
     settings=plan(a.device,a.precision,a.steps,a.context,a.minutes)
     if not 64<=a.eval_tokens<=1024 or bool(a.parent_adapter)!=bool(a.parent_manifest):p.error("evaluation/parent budget")
     if a.source=="openmath" and not a.allow_download:p.error("teacher source needs explicit download")
+    if (a.resume_stage or a.session_steps is not None) and not a.checkpoint_state:p.error("resume/session limit requires checkpoint state")
+    if a.checkpoint_state and (a.device!="cpu" or a.base!="qwen" or a.source!="original" or a.precision!="lora" or a.cpu_dtype!="float32" or not a.local_guard or a.parent_adapter):p.error("checkpoint pilot requires guarded original Qwen CPU FP32 LoRA without parent")
+    if a.session_steps is not None and not 1<=a.session_steps<=a.steps:p.error("session steps")
     import torch
     from transformers import AutoTokenizer,AutoModelForCausalLM,BitsAndBytesConfig
     from peft import LoraConfig,get_peft_model,PeftModel,prepare_model_for_kbit_training
@@ -106,6 +110,8 @@ def main():
     from .openmath_distill import prompt as teacher_prompt
     from .reasoning_adapt import prompt as academic_prompt
     torch.manual_seed(42);torch.set_num_threads(a.threads)
+    if a.checkpoint_state:
+        random.seed(42);torch.use_deterministic_algorithms(True)
     device="cuda" if a.device=="auto" and torch.cuda.is_available() else "cpu" if a.device=="auto" else a.device
     if device=="cuda" and not torch.cuda.is_available():raise RuntimeError("no GPU assigned; stop instead of silent CPU fallback")
     if a.precision=="qlora" and device!="cuda":raise RuntimeError("QLoRA requires GPU")
@@ -171,6 +177,15 @@ def main():
                   parent_weight_sha256=pm["weight_sha256"] if pm else None,train_seed=a.train_seed,learning_rate=a.learning_rate,eval_tokens=a.eval_tokens,
                   train_target_sha256=digest(json.dumps([t for _,_,t in fit]).encode()),
                   scope="public-only corpus; exact-answer development, not proof certification or blind test")
+    resume=None;signature=None;resume_folder=None
+    if a.checkpoint_state:
+        from . import cpu_checkpoint
+        signature=cpu_checkpoint.identity(manifest,fit,dev)
+        if a.resume_stage:
+            resume_folder,resume=cpu_checkpoint.inspect(a.resume_stage,signature,a.steps,manifest["dev_keys"])
+            if sum(len(t) for _,_,t in fit[:resume["steps"]])!=resume["targets"]:raise ValueError("checkpoint target count")
+        manifest["checkpoint_signature"]=signature
+        manifest["resume_stage_sha256"]=resume["files"]["adapter/adapter_model.safetensors"] if resume else None
     (out/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding="utf-8")
     if remaining()<=0 or guard():raise RuntimeError("session budget or guard before model load")
     base=AutoModelForCausalLM.from_pretrained(name,**load)
@@ -179,7 +194,8 @@ def main():
     if a.precision=="qlora":base=prepare_model_for_kbit_training(base,use_gradient_checkpointing=True,gradient_checkpointing_kwargs={"use_reentrant":False})
     else:base=base.to(device)
     for k in ("temperature","top_p","top_k"):setattr(base.generation_config,k,None)
-    model=PeftModel.from_pretrained(base,parent,is_trainable=True,local_files_only=True) if parent else get_peft_model(base,LoraConfig(task_type="CAUSAL_LM",r=8,lora_alpha=16,lora_dropout=0,target_modules=["q_proj","v_proj"]))
+    load_adapter=resume_folder/"adapter" if resume else parent
+    model=PeftModel.from_pretrained(base,load_adapter,is_trainable=True,local_files_only=True) if load_adapter else get_peft_model(base,LoraConfig(task_type="CAUSAL_LM",r=8,lora_alpha=16,lora_dropout=0,target_modules=["q_proj","v_proj"]))
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant":False})
     model.enable_input_require_grads()
     params=[v for v in model.parameters() if v.requires_grad]
@@ -204,13 +220,19 @@ def main():
             result.append(dict(key=r["key"],domain=r["domain"]+(":"+r["topic"] if "topic" in r else ""),tokens=len(generated),seconds=time.monotonic()-t,complete=complete,correct=eval_score(raw,r["answer"],not complete)["relaxed"],response_sha256=digest(raw.encode())))
         return result
     # 父权重存在时基线是父权重本身，禁止拿原始底座冒充父权重。
-    before=evaluate()
+    before=resume["before"] if resume else evaluate()
     (out/"before.json").write_text(json.dumps(before,indent=2),encoding="utf-8")
-    model.train();losses=[];targets=0;latest=None;training_start=time.monotonic()
+    model.train();losses=list(resume["losses"]) if resume else [];targets=resume["targets"] if resume else 0;latest=None;training_start=time.monotonic()
+    initial_steps=len(losses)
+    if resume:cpu_checkpoint.restore(resume_folder,resume,model,opt)
     def save_stage():
         stage=out/("stage-%04d"%len(losses));tmp=out/(".stage-%04d.tmp"%len(losses))
         tmp.mkdir();model.save_pretrained(tmp/"adapter",safe_serialization=True)
         record=dict(base=name,base_revision=rev,steps=len(losses),target_tokens=targets,weight_sha256=digest((tmp/"adapter/adapter_model.safetensors").read_bytes()),parent_weight_sha256=manifest["parent_weight_sha256"],status="trained_not_evaluated",scope="adapter warm start only; optimizer/RNG not saved")
+        if a.checkpoint_state:
+            cpu_checkpoint.save(tmp,model,opt,signature,losses,targets,before)
+            record["scope"]="CPU optimizer and RNG continuation; not promoted"
+            record["resume_sha256"]=cpu_checkpoint.digest(tmp/"resume.json")
         (tmp/"metrics.json").write_text(json.dumps(record,indent=2),encoding="utf-8");tmp.rename(stage)
         return stage,record
     reason=None
@@ -218,13 +240,16 @@ def main():
     baseline_seconds=sum(r["seconds"] for r in before)
     reserve=max(60, baseline_seconds*1.2)
     available_after_baseline=remaining()
-    for r,prefix,target in fit:
+    for r,prefix,target in fit[initial_steps:]:
         reason=guard()
         if reason:break
         if len(before)!=len(dev):
             budget_reason="baseline_incomplete"
             break
-        if remaining()<=reserve:
+        if a.session_steps is not None and len(losses)-initial_steps>=a.session_steps:
+            budget_reason="session_step_limit"
+            break
+        if remaining()<=(30 if a.checkpoint_state and a.session_steps is not None and initial_steps+a.session_steps<a.steps else reserve):
             budget_reason="evaluation_time_reserve"
             break
         ids=torch.tensor([prefix+target],device=device);labels=torch.tensor([[-100]*len(prefix)+target],device=device)
@@ -237,11 +262,13 @@ def main():
         if len(losses)%8==0:latest=save_stage()
         print(json.dumps(dict(step=len(losses),target_tokens=targets,loss=losses[-1])),flush=True)
     reason=guard() or reason
-    if losses and (latest is None or latest[1]["steps"]!=len(losses)) and reason in (None,"user_stop"):latest=save_stage()
+    if len(losses)>initial_steps and (latest is None or latest[1]["steps"]!=len(losses)) and reason in (None,"user_stop"):latest=save_stage()
     training_seconds=time.monotonic()-training_start
     model.gradient_checkpointing_disable()
-    after=evaluate() if latest and not reason else []
+    after=evaluate() if latest and not reason and (not a.checkpoint_state or len(losses)==a.steps) else []
     summary=dict(status="partial",stop_reason=reason or budget_reason or ("time_budget" if remaining()<=0 else None),steps=len(losses),target_tokens=targets,training_seconds=training_seconds,
+                 initial_steps=initial_steps,session_updates=len(losses)-initial_steps,
+                 saved_steps=latest[1]["steps"] if latest else initial_steps,
                  baseline_seconds=baseline_seconds,evaluation_reserve_seconds=reserve,
                  available_seconds_after_baseline=available_after_baseline,
                  after_seconds=sum(r["seconds"] for r in after),

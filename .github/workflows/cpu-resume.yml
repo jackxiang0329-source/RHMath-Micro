@@ -1,0 +1,41 @@
+name: CPU mathematical checkpoint continuation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cpu-resume.yml']
+permissions:
+  contents: read
+jobs:
+  resume:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      OMP_NUM_THREADS: '2'
+      TOKENIZERS_PARALLELISM: 'false'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install "torch==2.9.1+cpu" -r requirements-local.txt
+      - run: python -m pip check
+      - run: python -m unittest discover -s tests -p 'test_cpu_checkpoint.py' -v
+      - name: First four actual mathematics updates
+        run: python -m rhmath_micro.cloud_train --base qwen --device cpu --source original --precision lora --local-guard --checkpoint-state --steps 8 --session-steps 4 --context 512 --eval-tokens 128 --dev-per-topic 1 --minutes 20 --allow-download --out artifacts/first
+      - name: Restore optimizer and complete remaining four updates
+        run: python -m rhmath_micro.cloud_train --base qwen --device cpu --source original --precision lora --local-guard --checkpoint-state --steps 8 --context 512 --eval-tokens 128 --dev-per-topic 1 --minutes 20 --resume-stage artifacts/first/stage-0004 --out artifacts/second
+      - name: Verify cumulative cursor and unchanged baseline
+        run: |
+          python -c "import json; from pathlib import Path; a=json.loads(Path('artifacts/first/metrics.json').read_text()); b=json.loads(Path('artifacts/second/metrics.json').read_text()); assert a['saved_steps']==4 and b['initial_steps']==4 and b['saved_steps']==8 and b['session_updates']==4 and a['before']==b['before'] and b['status']=='completed_development'; print(b['gain_gate'])"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cpu-resume-${{ github.sha }}
+          path: artifacts/
+          if-no-files-found: ignore
+          retention-days: 14

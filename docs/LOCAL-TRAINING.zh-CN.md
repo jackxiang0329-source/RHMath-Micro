@@ -80,3 +80,6 @@ Windows真实安装/运行、温度自动保护、精确恢复、独立权重择
 分级推理实验（复用已验证的本地GGUF转换产物）：`python -m rhmath_micro.adaptive_inference --server <llama-server> --q4 <Q4文件> --manifest <转换清单> --out <新非Git目录> --threads 2`。仅公开开发题，不调用工具；总生成上限384 token、总软时间60秒，短答上限96 token/15秒，必要时重算且计入首轮消耗。保持单进程、交替顺序。初始F16/Q4试验未结束，不自动启动新的模型构建。此策略是完成度启发式，并不能识别所有错误答案；不得默认部署。
 
 四精度扩展：`gguf_prepare --extra-precisions` 在同一F16上直接生成Q4_K_M/Q5_K_M/Q8_0，需要转换盘至少12GiB空余（缓存额外占用）；`python -m rhmath_micro.quant_precision --server <llama-server> --models <转换目录> --out <新非Git目录> --threads 2` 做18题同机对照，每次只加载一个模型。仅保留日志与清单，不自动上传大权重。首轮Q4实测32.85 token/s但丢失原正确题，不能默认启用，Windows真实性能未核验。
+
+### CPU断点续训实验入口（未纳入GUI默认）
+在相同Python/torch/PEFT版本及硬件设置下，公开Qwen CPU FP32原创LoRA命令追加 `--local-guard --checkpoint-state --steps 8 --session-steps 4`，先做四步。第二次保持底座、训练种子、总步数、上下文、学习率、线程、评测预算不变，去掉 `--session-steps 4` 并指定 `--resume-stage <第一次输出>/stage-0004`、不同输出目录；初始基线与优化器/RNG从阶段恢复。仅安全保存后的完整阶段可恢复，旧普通adapter不兼容；勿从第三方未知归档加载。显式同计划恢复不是新计划父权重晋级，全部更新完成后才评测。当前仅CPU公开课程，Windows真机及实际训练等价性待验收。
