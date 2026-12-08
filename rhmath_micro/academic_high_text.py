@@ -28,7 +28,7 @@ def route(text):
     if r:return "bayes_discrete",dict(priors=j(r[1]),likelihoods=j(r[2]))
     r=m(r"求区间\s*\[0,pi\]\s*上的热方程齐次 Dirichlet 解,\s*扩散系数="+R+r",\s*正弦初值系数="+J)
     if r:return "heat_dirichlet",dict(diffusivity=r[1],coefficients=j(r[2]))
-    r=m(r"求等式约束二次规划最小点和最小值,\s*H="+J+r",\s*b="+J+r",\s*c="+R+r",\s*C="+J+r",\s*d="+J)
+    r=m(r"求等式约束二次规划 f=1/2\*x\^T\*H\*x\+b\^T\*x\+c, Cx=d 的最小点和最小值,\s*H="+J+r",\s*b="+J+r",\s*c="+R+r",\s*C="+J+r",\s*d="+J)
     if r:return "constrained_quadratic",dict(hessian=j(r[1]),linear=j(r[2]),constant=r[3],constraints=j(r[4]),rhs=j(r[5]))
     r=m(r"已知线性递推系数\s*"+J+r",\s*从0开始的初值\s*"+J+r",\s*求 a_(\d{1,2})")
     if r:return "linear_recurrence",dict(coefficients=j(r[1]),initial=j(r[2]),n=int(r[3]))

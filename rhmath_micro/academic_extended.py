@@ -28,6 +28,19 @@ def solve(op,p):
         if any(f.degree()>2 for f,_ in factors):raise ValueError("only linear and quadratic factors")
         F=ratint(P/Q,X,real=True)
         if F.has(s.Integral,s.RootSum) or F.free_symbols-{X}:raise ValueError("unsupported antiderivative")
+        # ratint(real=True) 仍可生成 log(x)。在无零点区间内按符号选取连续实对数分支。
+        replacements={}
+        for node in F.atoms(s.log):
+            arg=node.args[0]
+            if not arg.is_polynomial(X):raise ValueError("unsupported log argument")
+            try:poly=s.Poly(arg,X,domain=s.QQ)
+            except (s.PolynomialError,s.CoercionFailed) as e:raise ValueError("unsupported log branch") from e
+            if poly.is_zero or poly.eval(lo)==0 or poly.eval(hi)==0 or poly.count_roots(lo,hi)!=0:
+                raise ValueError("log branch not certified")
+            sign=poly.eval((lo+hi)/2)
+            if sign<0:replacements[node]=s.log(-arg)
+            elif sign<=0:raise ValueError("log sign not certified")
+        F=F.xreplace(replacements)
         if not zero(s.diff(F,X)-P/Q):raise ArithmeticError("antiderivative mismatch")
         u,v=s.simplify(F.subs(X,a)),s.simplify(F.subs(X,b))
         if not all(z.is_real is True and z.is_finite is True for z in (u,v)):raise ValueError("non-real or non-finite endpoint")
