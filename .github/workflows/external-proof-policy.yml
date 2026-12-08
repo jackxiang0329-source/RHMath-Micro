@@ -1,0 +1,39 @@
+name: External proof adaptive strategy comparison
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['rhmath_micro/external_proof_policy.py','tests/test_external_proof_policy.py','.github/workflows/external-proof-policy.yml']
+permissions:
+  contents: read
+concurrency:
+  group: external-proof-policy
+  cancel-in-progress: false
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s tests -p 'test_external_proof_policy.py' -v
+      - name: Install independent Mathlib 4.28
+        run: |
+          curl -fsSL https://elan.lean-lang.org/elan-init.sh -o /tmp/elan-init.sh
+          sh /tmp/elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          git clone --depth 1 --branch v4.28.0 https://github.com/leanprover-community/mathlib4.git "$RUNNER_TEMP/mathlib28"
+          test "$(git -C "$RUNNER_TEMP/mathlib28" rev-parse HEAD)" = 8f9d9cff6bd728b17a24e163c9402775d9e6a365
+      - name: Fetch Mathlib cache
+        working-directory: ${{ runner.temp }}/mathlib28
+        run: lake exe cache get Mathlib.lean
+      - run: curl -fsSL --max-time 60 --max-filesize 2000000 https://raw.githubusercontent.com/OpenBMB/MA-ProofBench/31bab4c78fd1b0c464e767d62e9202163d1e9029/benchmark/ma_proofbench.jsonl -o "$RUNNER_TEMP/ma-proofbench.jsonl"
+      - run: python -m rhmath_micro.external_proof_policy --input "$RUNNER_TEMP/ma-proofbench.jsonl" --mathlib "$RUNNER_TEMP/mathlib28" --out artifacts/external-proof-policy.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: external-proof-policy-${{ github.sha }}
+          path: artifacts/external-proof-policy.json
+          if-no-files-found: error
+          retention-days: 14
