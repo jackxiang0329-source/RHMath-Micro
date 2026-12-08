@@ -1,6 +1,6 @@
 """统一本地求解入口：受控文本、明确结构化数学任务、本地参考资料。"""
 import argparse,json,time
-from . import academic,academic_advanced,academic_text,routing,academic_extended,academic_high_text,academic_composite,academic_polynomial_proof,academic_proof_text,academic_general_proof
+from . import academic,academic_advanced,academic_text,routing,academic_extended,academic_high_text,academic_composite,academic_polynomial_proof,academic_proof_text,academic_general_proof,academic_linear_general
 
 BASE_OPERATIONS=frozenset(("polynomial_integral","polynomial_derivative","characteristic_polynomial","linear_system","least_squares","markov_stationary","quadratic_minimum","linear_ode","polynomial_division","polynomial_roots","rational_series","matrix_power"))
 
@@ -18,7 +18,8 @@ def solve_request(request,knowledge_db=None):
         op=request["operation"]
         if not isinstance(op,str):return finish(dict(status="unverified",source=None,reason="invalid operation"),"none")
         try:
-            if op in academic_general_proof.FIELDS:r=academic_general_proof.solve(op,request["parameters"])
+            if op in academic_linear_general.FIELDS:r=academic_linear_general.solve(op,request["parameters"])
+            elif op in academic_general_proof.FIELDS:r=academic_general_proof.solve(op,request["parameters"])
             elif op in academic_polynomial_proof.FIELDS:r=academic_polynomial_proof.solve(op,request["parameters"])
             elif op in academic_composite.FIELDS:r=academic_composite.solve(op,request["parameters"])
             elif op in academic_extended.FIELDS:r=academic_extended.solve(op,request["parameters"])
@@ -36,6 +37,8 @@ def solve_request(request,knowledge_db=None):
     if r["status"]=="verified":return finish(r,"advanced_text_tool")
     r=academic_proof_text.answer(q)
     if r["status"]=="verified":return finish(r,"proof_or_composite_text_tool")
+    r=academic_linear_general.text_answer(q)
+    if r["status"]=="verified":return finish(r,"general_linear_text_tool")
     r=routing.answer(q)
     if r["status"]=="verified_tool_fallback":return finish(r,"certificate_or_basic_tool")
     # 资料只作后续推理线索，绝不自动当作答案，不向任何远程模型发送。
