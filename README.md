@@ -14,6 +14,10 @@
 - [有界候选搜索](docs/CERTIFICATE-SEARCH.zh-CN.md)
 - [图论最优性证明与可验证奖励](docs/VERIFIABLE-REWARD.zh-CN.md)
 - [A0002 实测与 A0003 实验](docs/progress/2026-12-08-A0002-A0003.md)
-- [最新图论与奖励数据审计](docs/progress/2026-12-08-GRAPH-REWARD.md)
+- [图论与奖励数据审计](docs/progress/2026-12-08-GRAPH-REWARD.md)
+- [A0003 审计与 A0004 DPO](docs/progress/2026-12-08-A0003-A0004.md)
+- [可验证证书 DPO](docs/DPO.zh-CN.md)
+- [神经符号混合系统](docs/HYBRID.zh-CN.md)
+- [混合系统真实评测](docs/progress/2026-12-08-HYBRID-VERIFIED.md)
 
-Adapt 使用许可允许的开放权重微调，Scratch 保留从零训练研究。Qwen3-0.6B 与 MiniCPM5-1B 均真实 CPU LoRA 成功，短答案训练正确率未提升。现转向证书监督与可验证奖励；累计 2600 条原创程序化课程记录，另有 1200 对合成偏好数据，部分问题与此前课程重合。纯模型、纯工具、混合系统分别评估，尚未证明竞赛能力或 16GB Windows 真机适配。
+Adapt 使用许可允许的开放权重微调，Scratch 保留从零训练研究。Qwen3-0.6B 与 MiniCPM5-1B 已完成真实 CPU LoRA 及候选搜索；A0003 有效证书均 0/4，候选搜索未改善。六类结构化开发题纯工具 300/300，历史搜索失败四题均可回退，但不代表模型本体能力。A0004 DPO 训练待审计。累计 2600 条程序化课程记录、1200 对合成偏好数据（部分问题重合）。尚未证明竞赛能力、全域泛化或 Windows 16GB 真机性能。
