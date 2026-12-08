@@ -26,3 +26,7 @@ python -m rhmath_micro.cloud_train --device cuda --base qwen --precision lora --
 2. 强教师最新实测 [48033079365](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48033079365) 教师1/4→1/4、学术2/4→1/4，未达升级门槛；优先检查数据分布、纠错与泛化。GPU 加速不意味着能力提升。
 3. 逐步验证 Lite/Core；3B–4B/7B–8B 仍是条件性候选，未新增无资源验证的模型；不把短算例正确率当作研究生证明能力。
 4. 精确恢复、独立盲测、模型卡、量化部署和人工授权发布为下一阶段。免费额度不保证实现超越 DeepSeek 的最终目标。
+
+
+## 当前优先级调整
+用户确认免费GPU暂不可用，转为 GitHub 研发及 [Windows本地低负载训练](WINDOWS-TRAINER.zh-CN.md) 主线。本文件的 Notebook 作为备用，不自动购买资源。

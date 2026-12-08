@@ -27,3 +27,7 @@ python -m rhmath_micro.local_sft train --corpus ~/.rhmath-micro/private-train.js
 
 ## 验收
 新增守卫与估时函数单元测试；训练入口及阶段保存待实际Windows/模型测试，不能用CI通过代替实际硬件保护。需记录实际峰值RSS、温度、实际token/s、阶段权重校验、旧/新题评测、准确率、P50/P95；不因训练任务成功自动升级权重。
+
+
+## 当前执行路线
+免费GPU暂不可用，优先 [Windows本地训练管理器](WINDOWS-TRAINER.zh-CN.md) 轻量公开试训。私有SFT继续独立，云端入口保留；不要自动继承退化权重。

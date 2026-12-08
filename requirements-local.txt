@@ -1,0 +1,3 @@
+-r requirements-compare.txt
+-r requirements-academic.txt
+psutil>=6,<8

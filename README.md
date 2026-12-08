@@ -155,3 +155,7 @@ Lite 0.6B–1B 当前主线，Core 1.5B–2B 中长期主力候选，Advanced 3B
 
 ## 免费GPU多平台训练
 [云端协作研发规范](docs/CLOUD-TRAINING.zh-CN.md) · [Colab Notebook](notebooks/RHMath-Micro-Colab.ipynb) · [Kaggle Notebook](notebooks/RHMath-Micro-Kaggle.ipynb)。新增统一CPU/CUDA LoRA、单卡QLoRA候选入口与阶段热启动、配对开发评测。尚无真实GPU结果，不自动使用付费资源或公开发布权重。
+
+
+## Windows本地训练管理器（初版）
+[本地安装与运行](docs/WINDOWS-TRAINER.zh-CN.md)：Windows PowerShell 安装脚本及 bat 启动入口、轻量公开SFT、内存/磁盘/RSS软停止、显式权重热启动。免费GPU备用，不依赖付费算力。未验证本机真实训练，温度与精确恢复仍待实现。

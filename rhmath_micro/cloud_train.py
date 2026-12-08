@@ -32,9 +32,9 @@ def paired(before,after):
                 after_incomplete=sum(not r["complete"] for r in after),
                 before_seconds=sum(r["seconds"] for r in before),after_seconds=sum(r["seconds"] for r in after))
 
-def rows_for(source,blocked,steps):
+def rows_for(source,blocked,steps,dev_per_topic=2):
     from .reasoning_curriculum import generate
-    academic=generate("dev",2,20261208)
+    academic=generate("dev",dev_per_topic,20261208)
     if source=="original":
         rows=generate("train",min(32,max(2,math.ceil(steps/8))),42)
         train=[dict(key=r["key"],question=r["question"],target=r["reasoning"],answer=r["answer"],domain="academic") for r in rows]
@@ -81,6 +81,8 @@ def main():
     p.add_argument("--minutes",type=int,default=30);p.add_argument("--eval-tokens",type=int,default=512)
     p.add_argument("--out",required=True);p.add_argument("--allow-download",action="store_true")
     p.add_argument("--parent-adapter");p.add_argument("--parent-manifest")
+    p.add_argument("--local-guard",action="store_true");p.add_argument("--stop-file");p.add_argument("--dev-per-topic",type=int,choices=(1,2),default=2)
+    p.add_argument("--threads",type=int,choices=(2,4),default=2)
     a=p.parse_args()
     settings=plan(a.device,a.precision,a.steps,a.context,a.minutes)
     if not 64<=a.eval_tokens<=1024 or bool(a.parent_adapter)!=bool(a.parent_manifest):p.error("evaluation/parent budget")
@@ -92,10 +94,13 @@ def main():
     from .long_reasoning import adapter_info,CONTEXT
     from .openmath_distill import prompt as teacher_prompt
     from .reasoning_adapt import prompt as academic_prompt
-    torch.manual_seed(42);torch.set_num_threads(2)
+    torch.manual_seed(42);torch.set_num_threads(a.threads)
     device="cuda" if a.device=="auto" and torch.cuda.is_available() else "cpu" if a.device=="auto" else a.device
     if device=="cuda" and not torch.cuda.is_available():raise RuntimeError("no GPU assigned; stop instead of silent CPU fallback")
     if a.precision=="qlora" and device!="cuda":raise RuntimeError("QLoRA requires GPU")
+    if a.local_guard and (device!="cpu" or a.base!="qwen" or a.precision!="lora"):
+        raise ValueError("guarded local pilot only supports Qwen CPU LoRA")
+    if a.stop_file and not a.local_guard:raise ValueError("stop file requires local guard")
     if device=="cpu":
         from .resource_preflight import assess,snapshot
         if not assess(*snapshot(),7,3)["allowed"]:raise RuntimeError("CPU memory preflight")
@@ -107,6 +112,11 @@ def main():
     out.mkdir()
     started=time.monotonic();deadline=started+a.minutes*60
     def remaining():return deadline-time.monotonic()
+    from .local_training_guard import runtime_reason
+    def guard():
+        if a.local_guard:return runtime_reason(out,a.stop_file)
+        return None
+    if guard():raise RuntimeError("local resource guard before load")
     name,rev,arch=MODELS[a.base]
     kw=dict(revision=rev,trust_remote_code=False,local_files_only=not a.allow_download)
     dtype=torch.float32 if device=="cpu" else torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
@@ -115,7 +125,7 @@ def main():
         load.update(quantization_config=BitsAndBytesConfig(load_in_4bit=True,bnb_4bit_quant_type="nf4",bnb_4bit_use_double_quant=True,bnb_4bit_compute_dtype=dtype),device_map={"":0})
     tok=AutoTokenizer.from_pretrained(name,**kw)
     if tok.eos_token_id is None:raise ValueError("missing tokenizer EOS")
-    train,dev,source=rows_for(a.source,a.blocked,a.steps)
+    train,dev,source=rows_for(a.source,a.blocked,a.steps,a.dev_per_topic)
     def encode(r):
         fn=teacher_prompt if r["domain"]=="teacher" else academic_prompt
         return tok.encode(fn(tok,r["question"]),add_special_tokens=False)
@@ -137,15 +147,16 @@ def main():
         fit=ordered
     fit=fit[:a.steps]
     parent,pm=adapter_info(a.parent_adapter,a.parent_manifest,a.base) if a.parent_adapter else (None,None)
-    manifest=dict(base=name,base_revision=rev,settings=settings,device=device,dtype=str(dtype),source=source,
+    manifest=dict(base=name,base_revision=rev,settings=settings,device=device,dtype=str(dtype),source=source,threads=a.threads,dev_per_topic=a.dev_per_topic,
                   train_keys=[r["key"] for r,_,_ in fit],dev_keys=[r["key"] for r in dev],
                   parent_weight_sha256=pm["weight_sha256"] if pm else None,
                   train_target_sha256=digest(json.dumps([t for _,_,t in fit]).encode()),
                   scope="public-only corpus; exact-answer development, not proof certification or blind test")
     (out/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding="utf-8")
-    if remaining()<=0:raise RuntimeError("session budget exhausted before model load")
+    if remaining()<=0 or guard():raise RuntimeError("session budget or guard before model load")
     base=AutoModelForCausalLM.from_pretrained(name,**load)
     if base.config.model_type!=arch:raise ValueError("architecture")
+    if guard():raise RuntimeError("local guard after model load")
     if a.precision=="qlora":base=prepare_model_for_kbit_training(base,use_gradient_checkpointing=True,gradient_checkpointing_kwargs={"use_reentrant":False})
     else:base=base.to(device)
     for k in ("temperature","top_p","top_k"):setattr(base.generation_config,k,None)
@@ -160,10 +171,14 @@ def main():
         eos=model.generation_config.eos_token_id;eos={eos} if isinstance(eos,int) else set(eos or [])
         if not eos:raise ValueError("missing model EOS")
         for r in dev:
-            if remaining()<=0:break
+            if remaining()<=0 or guard():break
             ids=torch.tensor([encode(r)],device=device);t=time.monotonic()
+            from transformers import StoppingCriteria,StoppingCriteriaList
+            class LocalStop(StoppingCriteria):
+                def __call__(self,input_ids,scores,**kwargs):return bool(guard())
+            extra={"stopping_criteria":StoppingCriteriaList([LocalStop()])} if a.local_guard else {}
             with torch.no_grad():
-                seq=model.generate(ids,attention_mask=torch.ones_like(ids),max_new_tokens=a.eval_tokens,max_time=max(0.1,min(90,remaining())),do_sample=False,use_cache=True,pad_token_id=tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id)
+                seq=model.generate(ids,attention_mask=torch.ones_like(ids),max_new_tokens=a.eval_tokens,max_time=max(0.1,min(90,remaining())),do_sample=False,use_cache=True,pad_token_id=tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id,**extra)
             generated=seq[0,ids.shape[1]:].tolist()
             complete=bool(generated and generated[-1] in eos)
             raw=tok.decode(generated,skip_special_tokens=True)
@@ -179,20 +194,25 @@ def main():
         record=dict(base=name,base_revision=rev,steps=len(losses),target_tokens=targets,weight_sha256=digest((tmp/"adapter/adapter_model.safetensors").read_bytes()),parent_weight_sha256=manifest["parent_weight_sha256"],status="trained_not_evaluated",scope="adapter warm start only; optimizer/RNG not saved")
         (tmp/"metrics.json").write_text(json.dumps(record,indent=2),encoding="utf-8");tmp.rename(stage)
         return stage,record
+    reason=None
     for r,prefix,target in fit:
-        if remaining()<=0 or len(before)!=len(dev):break
+        reason=guard()
+        if reason or remaining()<=0 or len(before)!=len(dev):break
         ids=torch.tensor([prefix+target],device=device);labels=torch.tensor([[-100]*len(prefix)+target],device=device)
         opt.zero_grad(set_to_none=True);loss=model(input_ids=ids,labels=labels,use_cache=False).loss
         if not torch.isfinite(loss):raise RuntimeError("nonfinite loss")
         scaler.scale(loss).backward();scaler.unscale_(opt);torch.nn.utils.clip_grad_norm_(params,1.0,error_if_nonfinite=True)
         scaler.step(opt);scaler.update();losses.append(float(loss.detach()));targets+=len(target)
+        reason=guard()
+        if reason and reason!="user_stop":break
         if len(losses)%8==0:latest=save_stage()
         print(json.dumps(dict(step=len(losses),target_tokens=targets,loss=losses[-1])),flush=True)
-    if losses and (latest is None or latest[1]["steps"]!=len(losses)):latest=save_stage()
+    reason=guard() or reason
+    if losses and (latest is None or latest[1]["steps"]!=len(losses)) and reason in (None,"user_stop"):latest=save_stage()
     training_seconds=time.monotonic()-training_start
     model.gradient_checkpointing_disable()
-    after=evaluate() if latest else []
-    summary=dict(status="partial",steps=len(losses),target_tokens=targets,training_seconds=training_seconds,
+    after=evaluate() if latest and not reason else []
+    summary=dict(status="partial",stop_reason=reason or ("time_budget" if remaining()<=0 else None),steps=len(losses),target_tokens=targets,training_seconds=training_seconds,
                  latest_stage=latest[0].name if latest else None,weight_sha256=latest[1]["weight_sha256"] if latest else None,
                  before=before,after=after,peak_cuda_allocated_bytes=torch.cuda.max_memory_allocated() if device=="cuda" else None,
                  promotion="not_approved")
