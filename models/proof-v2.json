@@ -1,0 +1,41 @@
+{
+  "name": "RHMath-Micro-Proof-v2",
+  "status": "experimental_priority_candidate",
+  "base": "Qwen/Qwen3-0.6B",
+  "base_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "training_commit": "cf4e72cef7ea04bf519f946bda0542c98131ef52",
+  "run_id": 48023950656,
+  "artifact_id": 16152351614,
+  "artifact_name": "herald-expand-cf4e72cef7ea04bf519f946bda0542c98131ef52",
+  "artifact_sha256": "ac041cd94fcfd9f982ee697b36c6e03dad21b04c9c9a41d2de5c0a0ed7cb374d",
+  "weight_sha256": "613bf029d8a5b8d103c5465bac13bb3302b025da63f7d4d3c35623fad2976e13",
+  "parent_weight_sha256": "52b26ca59a1b3769d69cddffbe19c86c48cc6418f32f3edf8f79522a25ab71a3",
+  "mathlib_commit": "20c73142afa995ac9c8fb80a9bb585a55ca38308",
+  "training": {
+    "new_candidates": 164,
+    "new_verified_train": 113,
+    "new_verified_dev": 7,
+    "fit_train": 156,
+    "steps": 156,
+    "seconds": 505.776456423,
+    "peak_rss_kib": 6506860
+  },
+  "evaluation": {
+    "old_dev": {
+      "total": 19,
+      "before": 4,
+      "after": 7
+    },
+    "old_transfer": {
+      "total": 11,
+      "before": 1,
+      "after": 3
+    },
+    "new_dev": {
+      "total": 7,
+      "before": 1,
+      "after": 3
+    }
+  },
+  "scope": "公开形式化单策略生成及内核评分，非盲测或自然语言证明。续训权重尚未独立重载验证，不作为通用默认模型。CI归档会过期，不是永久模型发布。"
+}
