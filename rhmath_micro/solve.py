@@ -1,6 +1,6 @@
 """统一本地求解入口：受控文本、明确结构化数学任务、本地参考资料。"""
 import argparse,json,time
-from . import academic,academic_advanced,academic_text,routing
+from . import academic,academic_advanced,academic_text,routing,academic_extended,academic_high_text
 
 BASE_OPERATIONS=frozenset(("polynomial_integral","polynomial_derivative","characteristic_polynomial","linear_system","least_squares","markov_stationary","quadratic_minimum","linear_ode","polynomial_division","polynomial_roots","rational_series","matrix_power"))
 
@@ -18,7 +18,8 @@ def solve_request(request,knowledge_db=None):
         op=request["operation"]
         if not isinstance(op,str):return finish(dict(status="unverified",source=None,reason="invalid operation"),"none")
         try:
-            if op in academic_advanced.FIELDS:r=academic_advanced.solve(op,request["parameters"])
+            if op in academic_extended.FIELDS:r=academic_extended.solve(op,request["parameters"])
+            elif op in academic_advanced.FIELDS:r=academic_advanced.solve(op,request["parameters"])
             elif op in BASE_OPERATIONS:r=academic.solve(op,request["parameters"])
             else:raise ValueError("unsupported operation")
             return finish(r,"structured_tool")
@@ -28,6 +29,8 @@ def solve_request(request,knowledge_db=None):
     q=request["question"]
     r=academic_text.answer(q)
     if r["status"]=="verified":return finish(r,"academic_text_tool")
+    r=academic_high_text.answer(q)
+    if r["status"]=="verified":return finish(r,"advanced_text_tool")
     r=routing.answer(q)
     if r["status"]=="verified_tool_fallback":return finish(r,"certificate_or_basic_tool")
     # 资料只作后续推理线索，绝不自动当作答案，不向任何远程模型发送。
