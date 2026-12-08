@@ -2,7 +2,7 @@ name: Windows local trainer checks
 on:
   push:
     branches: [main]
-    paths: ['rhmath_micro/local_trainer.py','rhmath_micro/local_training_guard.py','rhmath_micro/cloud_train.py','tests/test_local_trainer.py','windows/**','.github/workflows/windows-local.yml']
+    paths: ['rhmath_micro/local_trainer.py','rhmath_micro/portable_trainer.py','tests/test_portable_trainer.py','START-TRAINING.bat','rhmath_micro/local_training_guard.py','rhmath_micro/cloud_train.py','tests/test_local_trainer.py','windows/**','.github/workflows/windows-local.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,13 +19,16 @@ jobs:
           python-version: '3.11'
       - run: python -m pip install psutil
       - run: python -m unittest discover -s tests -p "test_local_trainer.py" -v
+      - run: python -m unittest discover -s tests -p "test_portable_trainer.py" -v
       - run: python -m unittest discover -s tests -p "test_resource_preflight.py" -v
       - run: python -m unittest discover -s tests -p "test_local_training_guard.py" -v
-      - run: python -m py_compile rhmath_micro/cloud_train.py rhmath_micro/local_trainer.py
+      - run: python -m py_compile rhmath_micro/cloud_train.py rhmath_micro/local_trainer.py rhmath_micro/portable_trainer.py
       - run: python -c "from rhmath_micro.resource_preflight import snapshot; t,a=snapshot(); assert 0<a<=t; print(t,a)"
       - run: python -c "import tkinter; print(tkinter.TkVersion)"
       - shell: pwsh
         run: |
           $tokens=$null; $errors=$null
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path windows/install-local.ps1).Path,[ref]$tokens,[ref]$errors) > $null
+          if ($errors.Count) { throw ($errors | Out-String) }
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path windows/launch-portable.ps1).Path,[ref]$tokens,[ref]$errors) > $null
           if ($errors.Count) { throw ($errors | Out-String) }

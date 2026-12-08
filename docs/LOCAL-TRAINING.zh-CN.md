@@ -96,3 +96,6 @@ python -m rhmath_micro.public_corpus --blocked <冻结排除目录> --out <新�
 python -m rhmath_micro.cloud_train --source public --corpus <语料目录> --corpus-sha256 <实际SHA256> --base math --device cpu --cpu-dtype bfloat16 --precision lora --local-guard --checkpoint-state --public-train-only --steps 4096 --session-steps 32 --context 1024 --minutes 30 --allow-download --out <新训练目录>
 ````
 恢复保持同计划、语料SHA、offset、模型、dtype、上下文、学习率、线程和 --public-train-only，追加 --resume-stage <已保存阶段>、使用新输出目录。阶段metrics及训练metrics区分计划游标和已保存游标。训练模式不声称能力增益；去掉 --public-train-only 可执行公开配对开发验收，但不能将仅训练阶段冒充已验收父权重。GPU可用时使用 --device cuda --precision qlora，暂不支持此路线精确GPU优化器恢复，禁止默默回退CPU。当前分段语料实验及Windows真机均待真实验证。
+
+## Windows便携训练工作站（新增入口）
+解压源码ZIP，双击根目录 `START-TRAINING.bat`。需要已有64位Python 3.11及Tkinter；首次自动创建 `.venv-portable`、联网安装CPU依赖，后续直接启动。无需管理员权限或付费API；脚本仅对本次PowerShell进程设执行策略。程序可解压到移动硬盘，图形界面选择独立数据目录（默认程序旁的 RHMath-Micro-data）；训练子进程HF/torch缓存、临时目录、公开语料、权重与日志置于所选目录。系统和Python自身仍可能使用系统盘。先预检10GiB可用内存及20GiB空余盘；勾选允许联网，点击准备公开语料（固定UGMathBench排除及OpenMath分片，最多2000条），完成后点击开始/继续训练。固定Qwen2.5-Math-1.5B BF16 CPU两线程，256步计划，每次16步、30分钟软时限，自动选择同计划最高有效保存阶段并校验SHA、配置与游标；每次新目录保存，不覆盖旧阶段，达到256步停下，不自动重开。用户可点击保存并停止，等待进程退出；语料准备阶段暂不支持协作停止。权重未经独立评测禁止晋级，GUI暂未接入私有数据及GGUF转换。新GUI/移动硬盘真机尚未验证，原试训入口保留。换电脑或盘符变更时虚拟环境可能需要重建；不要删除数据目录。遗留active.lock仅在确认无训练进程后手动清除。
