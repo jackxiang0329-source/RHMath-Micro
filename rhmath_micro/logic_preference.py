@@ -51,10 +51,16 @@ def stats(rows,refs,values):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out",type=Path,required=True);p.add_argument("--audit-only",action="store_true")
-    p.add_argument("--allow-download",action="store_true");a=p.parse_args()
-    train,dev,held=dataset();out=a.out;out.mkdir(parents=True,exist_ok=False)
+    p.add_argument("--allow-download",action="store_true")
+    p.add_argument("--course",choices=("original","proof-condition"),default="original");a=p.parse_args()
+    if a.course=="proof-condition":
+        from .proof_condition_data import dataset as proof_dataset
+        train,dev,held=proof_dataset()
+    else:
+        train,dev,held=dataset()
+    out=a.out;out.mkdir(parents=True,exist_ok=False)
     hashes={k:write(out/(k+".json"),v) for k,v in (("train",train),("preference_dev",dev),("free_dev",[asdict(c) for c in held]))}
-    config=dict(base=BASES["math"],seed=42,threads=2,dtype="bfloat16",context=MAX_CONTEXT,max_new=MAX_NEW,
+    config=dict(course=a.course,base=BASES["math"],seed=42,threads=2,dtype="bfloat16",context=MAX_CONTEXT,max_new=MAX_NEW,
         beta=BETA,anchor=ANCHOR,lr=LR,steps=len(train),data_sha256=hashes,free_keys=[c.key for c in held])
     report=dict(status="audited",promotion="not_approved",counts=dict(train=len(train),preference_dev=len(dev),free_dev=len(held)),
         scope="authored contrast; public development preferences and free scalar answers, not proof certification")
