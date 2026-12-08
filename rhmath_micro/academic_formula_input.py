@@ -57,7 +57,7 @@ def text_answer(question):
         # LaTeX 明确积分上下限及 dx。仅单变量；无额外题意时才匹配。
         formula=re.fullmatch(r"(?:求|计算)\s*(.+)",q)
         body=formula[1].strip() if formula else ""
-        if body.startswith("$") and body.endswith("$") and not body.startswith("$"):
+        if body.startswith("$") and body.endswith("$") and body.count("$")==2:
             body=body[1:-1].strip()
         m=re.fullmatch(r"\\int_\{"+R+r"\}\^\{"+R+r"\}\s*"+EX+r"\s*(?:\\,)?\s*d\s*x",body)
         if m:

@@ -5,10 +5,10 @@ from .academic_planner import CASES,NEGATIVE,SCHEMAS,prompt,candidate
 from .planner_curriculum import generate
 from .compare import BASES
 
-def evaluate(model,tok,max_new):
+def evaluate(model,tok,max_new,cases=CASES,negative=NEGATIVE):
     import torch
     model.eval();rows=[]
-    for i,q,op,params,expected in [*CASES,*[(i,q,None,None,None) for i,q in NEGATIVE]]:
+    for i,q,op,params,expected in [*cases,*[(i,q,None,None,None) for i,q in negative]]:
         ids=tok(prompt(tok,q),return_tensors="pt",add_special_tokens=False).input_ids
         start=time.monotonic()
         with torch.no_grad():
