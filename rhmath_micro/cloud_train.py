@@ -32,6 +32,14 @@ def paired(before,after):
                 after_incomplete=sum(not r["complete"] for r in after),
                 before_seconds=sum(r["seconds"] for r in before),after_seconds=sum(r["seconds"] for r in after))
 
+def paired_by_domain(before,after):
+    """按真实评测记录中的分学科域分组，而不是原始未展开的课程域。"""
+    if not before or {r["domain"] for r in before}!={r["domain"] for r in after}:
+        raise ValueError("domain mismatch")
+    if len({r["key"] for r in before})!=len(before) or len({r["key"] for r in after})!=len(after):
+        raise ValueError("duplicate keys")
+    return {d:paired([r for r in before if r["domain"]==d],[r for r in after if r["domain"]==d]) for d in sorted({r["domain"] for r in before})}
+
 def rows_for(source,blocked,steps,dev_per_topic=2,train_seed=42):
     from .reasoning_curriculum import generate
     academic=generate("dev",dev_per_topic,20261208)
@@ -250,7 +258,7 @@ def main():
     summary["gain_gate"]=assess_gain(before,after,manifest["dev_keys"])
     if len(before)==len(after)==len(dev) and len(losses)==a.steps and not reason:
         summary["status"]="completed_development"
-        summary["paired"]={d:paired([r for r in before if r["domain"]==d],[r for r in after if r["domain"]==d]) for d in sorted({r["domain"] for r in dev})}
+        summary["paired"]=paired_by_domain(before,after)
     (out/"metrics.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
     print(json.dumps({k:v for k,v in summary.items() if k not in ("before","after")},indent=2),flush=True)
 
