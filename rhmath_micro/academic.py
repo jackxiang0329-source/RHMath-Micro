@@ -18,9 +18,10 @@ def rational(v):
     return s.Rational(f.numerator,f.denominator)
 
 def polynomial(text):
-    """仅允许 x、整数、加减乘、常数除法、非负整数幂；拒绝隐式乘法。"""
-    if not isinstance(text,str) or not 1<=len(text)<=240:raise ValueError("expression length")
-    tree=ast.parse(text.replace("^","**"),mode="eval")
+    """仅允许受控多项式记号、整数、加减乘、常数除法和非负整数幂。"""
+    from .math_notation import normalize
+    text=normalize(text,"x")
+    tree=ast.parse(text,mode="eval")
     if sum(1 for _ in ast.walk(tree))>80:raise ValueError("expression complexity")
     def visit(n):
         if isinstance(n,ast.Constant):return rational(n.value)

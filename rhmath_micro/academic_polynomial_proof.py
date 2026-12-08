@@ -12,8 +12,9 @@ FIELDS={
 }
 
 def parse(text):
-    if not isinstance(text,str) or not 1<=len(text)<=240:raise ValueError("expression length")
-    root=ast.parse(text.strip().replace("^","**"),mode="eval")
+    from .math_notation import normalize
+    text=normalize(text,"xyzuvw")
+    root=ast.parse(text,mode="eval")
     if sum(1 for _ in ast.walk(root))>100:raise ValueError("expression complexity")
     def check(v):
         p=s.Poly(v,*VARS,domain=s.QQ)
