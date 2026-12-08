@@ -1,0 +1,25 @@
+name: Verifiable graph and reward data
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/reward-data.yml','rhmath_micro/graph_certificates.py','rhmath_micro/reward_data.py','tests/test_graph_reward.py']
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s tests -p 'test_graph_reward.py' -v
+      - run: python -m rhmath_micro.reward_data
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reward-data-${{ github.sha }}
+          path: artifacts/reward-data/
+          if-no-files-found: error
+          retention-days: 14
