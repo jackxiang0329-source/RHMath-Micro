@@ -1,6 +1,9 @@
 name: Non-template math transfer evaluation
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/transfer-eval.yml']
 permissions:
   contents: read
 concurrency:
@@ -10,6 +13,7 @@ jobs:
   eval:
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         base: [qwen, minicpm, r1]
     runs-on: ubuntu-latest
@@ -22,7 +26,7 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_transfer_benchmark.py' -v
       - run: python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
       - run: python -m pip install -r requirements-compare.txt
-      - run: python -m rhmath_micro.transfer_eval --base ${{ matrix.base }} --out artifacts/transfer.json
+      - run: python -m rhmath_micro.transfer_eval --base ${{ matrix.base }} --per-topic 2 --max-new 512 --out artifacts/transfer.json
         env:
           OMP_NUM_THREADS: '2'
           HF_HUB_DISABLE_TELEMETRY: '1'
