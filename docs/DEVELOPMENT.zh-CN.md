@@ -59,3 +59,6 @@ Scratch保留为消融研究；Adapt（LoRA/蒸馏/课程）是主线；Hybrid�
 ## 历史技术依据
 
 原[模型选型](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/DEVELOPMENT.zh-CN.md)、[单机路线](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/SINGLE-PC-16GB.zh-CN.md)、[数学目标](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/ACADEMIC-ROADMAP.zh-CN.md)、[长推理](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/LONG-REASONING.zh-CN.md)、[开源资源](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/OPEN-RESOURCES.zh-CN.md)及[蒸馏策略](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/DISTILLATION-STRATEGY.zh-CN.md)保留在合并前固定提交；现行规范以本文件和训练手册为准。
+
+## 当前受控实验
+已发现协方差共享变量项遗漏、尾部期望一致上界混淆，以及紧算子范数下界证明遗漏。优先用新参数纠错与旧知识回放的等更新步数对照，独立记录目标、保留和新家族开发题；首尾答案矛盾拒绝计分，数值正确与完整证明分开。0.8B公开教师蒸馏为并行候选，未验收不替代底座。
