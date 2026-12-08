@@ -1,6 +1,6 @@
 """统一本地求解入口：受控文本、明确结构化数学任务、本地参考资料。"""
 import argparse,json,time
-from . import academic,academic_advanced,academic_text,routing,academic_extended,academic_high_text,academic_composite,academic_polynomial_proof
+from . import academic,academic_advanced,academic_text,routing,academic_extended,academic_high_text,academic_composite,academic_polynomial_proof,academic_proof_text
 
 BASE_OPERATIONS=frozenset(("polynomial_integral","polynomial_derivative","characteristic_polynomial","linear_system","least_squares","markov_stationary","quadratic_minimum","linear_ode","polynomial_division","polynomial_roots","rational_series","matrix_power"))
 
@@ -33,6 +33,8 @@ def solve_request(request,knowledge_db=None):
     if r["status"]=="verified":return finish(r,"academic_text_tool")
     r=academic_high_text.answer(q)
     if r["status"]=="verified":return finish(r,"advanced_text_tool")
+    r=academic_proof_text.answer(q)
+    if r["status"]=="verified":return finish(r,"proof_or_composite_text_tool")
     r=routing.answer(q)
     if r["status"]=="verified_tool_fallback":return finish(r,"certificate_or_basic_tool")
     # 资料只作后续推理线索，绝不自动当作答案，不向任何远程模型发送。
