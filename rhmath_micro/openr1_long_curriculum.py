@@ -91,6 +91,10 @@ def choose_fit(groups,tok):
     eligible=len(train)==16 and len(counts)==2 and len(dev)==4 and len({r["bucket"] for r in dev})==2
     if {r["key"] for r,_ in train}&{r["key"] for r in dev}:raise RuntimeError("partition overlap")
     return train,dev,eligible
+def audit_report(stats,train,dev,eligible,**meta):
+    def record(r):return {k:v for k,v in r.items() if k not in ("question","answer","target")}|{"target_tokens":len(r["target"])}
+    return dict(**meta,**stats,selected_train=[record(r) for r,_ in train],selected_dev=[record(r) for r in dev],training_eligible=bool(eligible))
+
 def evaluate(model,tok,rows):
     import torch
     model.eval();out=[]
@@ -114,6 +118,7 @@ def main():
     from transformers import AutoTokenizer
     info=HfApi().dataset_info(SOURCE,revision=a.revision);rev=info.sha
     if not isinstance(rev,str) or not re.fullmatch(r"[0-9a-f]{40}",rev) or info.card_data is None or info.card_data.license!="apache-2.0":raise ValueError("source revision/license")
+    print(json.dumps(dict(resolved_revision=rev,license=info.card_data.license)),flush=True)
     name,modelrev,arch=BASES["minicpm"];kw=dict(revision=modelrev,trust_remote_code=False)
     tok=AutoTokenizer.from_pretrained(name,**kw)
     if tok.eos_token_id is None:raise ValueError("missing EOS")
@@ -127,10 +132,7 @@ def main():
         del it,ds
     train,dev,eligible=choose_fit(groups,tok)
     out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
-    def meta(r):return {k:v for k,v in r.items() if k not in ("question","answer","target")}|{"target_tokens":len(r["target"])}
-    report=dict(source=SOURCE,revision=rev,license="Apache-2.0",config="default",split="train",model=name,model_revision=modelrev,blocked=len(blocked),**stats,
-        selected_train=[meta(r) for r,_ in train],selected_dev=[meta(r) for r in dev],eligible=eligible,
-        scope="upstream Math Verify and complete flags, own terminal rational agreement; no independent step validation; exact dedup only; no published source text")
+    report=audit_report(stats,train,dev,eligible,source=SOURCE,revision=rev,license="Apache-2.0",config="default",split="train",model=name,model_revision=modelrev,blocked=len(blocked),scope="upstream Math Verify and complete flags, own terminal rational agreement; no independent step validation; exact dedup only; no published source text")
     (out/"audit.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print(json.dumps({k:v for k,v in report.items() if k not in ("selected_train","selected_dev")}),flush=True)
     if a.audit_only or not eligible:return
