@@ -5,3 +5,6 @@
 
 
 第二次真实任务 [48027465092](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48027465092) 已进入数据读取及选择流程，但报告构造因eligible重名抛出TypeError，未持久化筛选数、未训练。修复为eligible计数与training_eligible门槛布尔值分离，添加报告构造及隐私字段回归测试，并在开始时记录真实提交版本。重跑前不声称数据准入数。
+
+
+第三次实际运行 [48028321856](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48028321856) 成功：冻结e4e141ec9dea9f8326f4d347be56105859b2bd68，1000题304初筛合格，训练242、开发62；训练各长度桶4/37/73/84/43/1，开发3/10/23/18/8/0。398参考格式拒绝、125无完整合格轨迹、173来源排除。短训练桶仅4，training_eligible=false，未权重更新。第四版固定真实revision、扩大4000题扫描，保留8+8训练及2+2开发门槛、相同数学检查。尚未确认扩大扫描后训练或收益。

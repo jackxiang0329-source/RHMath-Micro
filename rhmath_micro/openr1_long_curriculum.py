@@ -8,6 +8,7 @@ from .math_backbone_probe import terminal,eval_score
 from .compare import BASES
 
 SOURCE="open-r1/OpenR1-Math-220k"
+REVISION="e4e141ec9dea9f8326f4d347be56105859b2bd68"
 BUCKETS=((256,1023),(1024,2047),(2048,4095),(4096,8191),(8192,16383),(16384,32768))
 def bucket(n):
     for lo,hi in BUCKETS:
@@ -111,13 +112,13 @@ def evaluate(model,tok,rows):
         print(json.dumps(out[-1]),flush=True)
     return dict(total=len(out),correct=sum(r["correct"] for r in out),truncated=sum(r["truncated"] for r in out),seconds=sum(r["seconds"] for r in out),tokens=sum(r["tokens"] for r in out),rows=out)
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--blocked",required=True);p.add_argument("--out",required=True);p.add_argument("--scan",type=int,default=1000);p.add_argument("--revision",default="main");p.add_argument("--audit-only",action="store_true");a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--blocked",required=True);p.add_argument("--out",required=True);p.add_argument("--scan",type=int,default=4000);p.add_argument("--revision",default=REVISION);p.add_argument("--audit-only",action="store_true");a=p.parse_args()
     if not 100<=a.scan<=5000:raise ValueError("scan budget")
     from datasets import load_dataset
     from huggingface_hub import HfApi
     from transformers import AutoTokenizer
     info=HfApi().dataset_info(SOURCE,revision=a.revision);rev=info.sha
-    if not isinstance(rev,str) or not re.fullmatch(r"[0-9a-f]{40}",rev) or info.card_data is None or info.card_data.license!="apache-2.0":raise ValueError("source revision/license")
+    if rev!=a.revision or not isinstance(rev,str) or not re.fullmatch(r"[0-9a-f]{40}",rev) or info.card_data is None or info.card_data.license!="apache-2.0":raise ValueError("source revision/license")
     print(json.dumps(dict(resolved_revision=rev,license=info.card_data.license)),flush=True)
     name,modelrev,arch=BASES["minicpm"];kw=dict(revision=modelrev,trust_remote_code=False)
     tok=AutoTokenizer.from_pretrained(name,**kw)
