@@ -1,6 +1,6 @@
 # RHMath-Micro 研发执行规范
 
-每次从最新 main 开始，核对实际 CI 和实验日志，读取 docs/DEVELOPMENT.zh-CN.md 与 docs/EXPERIMENT-LEDGER.zh-CN.md，选择未完成的最高优先级任务，不重复初始化。
+每次从最新 main 开始，核对实际 CI 和实验日志，读取 docs/DEVELOPMENT.zh-CN.md、docs/EXPERIMENT-LEDGER.zh-CN.md 与 docs/MINICPM5-RESEARCH.zh-CN.md，选择未完成的最高优先级任务，不重复初始化。新增重点：MiniCPM5-1B 与 Qwen3-0.6B 对照；15B 作为教师和架构参考，不默认在 16GB 本地训练。
 
 - 双路线：Scratch 随机初始化实验保留；Adapt 主线允许合规开源权重、LoRA 和知识蒸馏。不得将微调模型称作完全从零自研权重。
 - 中文说明、注释和提交信息；公式使用 LaTeX。
