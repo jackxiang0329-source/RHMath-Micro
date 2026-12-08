@@ -12,7 +12,7 @@ def cases():
     import sympy as s
     A=s.Matrix([[2,1,0],[0,2,1],[0,0,2]]);N=A-2*s.eye(3)
     assert N**3==s.zeros(3) and N**2!=s.zeros(3)
-    assert sum(F(1,2**(j+1))*j for j in range(1,30))<1
+    assert sum(Fraction(1,2**(j+1))*j for j in range(1,30))==1-Fraction(31,2**30)
     new=[
         Case("retest-crt-24","school","crt","How many residue classes modulo 24 satisfy x^2=1 modulo 24?","8","Modulo 8 there are four odd classes; modulo 3 there are two nonzero classes. CRT gives eight classes."),
         Case("retest-combination-6","school","combination","From six distinct objects choose two. How many unordered choices are there?","15","There are 6*5 ordered choices and each unordered pair is counted twice."),
