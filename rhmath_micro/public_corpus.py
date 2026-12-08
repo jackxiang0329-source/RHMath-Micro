@@ -73,13 +73,29 @@ def write_corpus(streams,blocked,out,cap):
                 scope="exact dedup and rational terminal agreement only; near-duplicate, proof and underlying rights review remain")
     return report
 
+def parquet_rows(path,scan):
+    """本地Parquet分批只读，避免远程Arrow/异步流迭代的原生线程退出问题。"""
+    import pyarrow.parquet as pq
+    if type(scan) is not int or scan<0:raise ValueError("scan")
+    columns=("problem","expected_answer","generated_solution","problem_source")
+    pf=pq.ParquetFile(path,memory_map=False)
+    try:
+        if not set(columns)<=set(pf.schema_arrow.names):raise ValueError("parquet schema")
+        remaining=scan
+        for batch in pf.iter_batches(batch_size=128,columns=list(columns),use_threads=False):
+            if remaining<=0:break
+            rows=batch.slice(0,min(remaining,batch.num_rows)).to_pylist()
+            remaining-=len(rows)
+            yield from rows
+    finally:
+        pf.close()
+
 def build(out,blocked,cap,openmath_scan,r1_scan,split="train_1M",r1_config="default",extra_hashes=None):
     import pyarrow as pa
     # 限制Arrow线程池；主动关闭被提前截断的流，避免退出时后台线程仍活动。
     pa.set_cpu_count(1)
     pa.set_io_thread_count(1)
-    from datasets import load_dataset
-    from huggingface_hub import HfApi
+    from huggingface_hub import HfApi,hf_hub_download
     if not 0<=openmath_scan<=5000000 or not 0<=r1_scan<=132000 or not (openmath_scan or r1_scan):raise ValueError("scan budget")
     if split not in ("train_1M","train_2M","train_5M") or r1_config not in ("default","extended"):raise ValueError("source config")
     excluded=blocked_keys(blocked)
@@ -91,8 +107,25 @@ def build(out,blocked,cap,openmath_scan,r1_scan,split="train_1M",r1_config="defa
         name,rev,license=SOURCES[kind]
         info=HfApi().dataset_info(name,revision=rev)
         if info.sha!=rev or not info.card_data or info.card_data.license!=license:raise RuntimeError("source revision/license mismatch")
-        kw=dict(revision=rev,split=split if kind=="openmath" else "train",streaming=True)
-        ds=load_dataset(name,**kw) if kind=="openmath" else load_dataset(name,r1_config,**kw)
+        if kind=="openmath":
+            # 固定版本数据卡声明 data/train_1M-* 等Parquet路径。
+            # 每次只下载需要扫描的分片，不下载全部百万样本。
+            api=HfApi()
+            files=sorted(p for p in api.list_repo_files(name,repo_type="dataset",revision=rev)
+                if re.fullmatch(r"data/"+re.escape(split)+r"-\d+-of-\d+\.parquet",p))
+            if not files:raise RuntimeError("fixed OpenMath parquet shards missing")
+            remaining=scan
+            for file in files:
+                if remaining<=0:break
+                if shutil.disk_usage(Path(out).parent).free<6*1024**3:raise RuntimeError("low shard disk")
+                local=hf_hub_download(repo_id=name,repo_type="dataset",revision=rev,filename=file)
+                for item in parquet_rows(local,remaining):
+                    remaining-=1
+                    yield item
+            return
+        from datasets import load_dataset
+        kw=dict(revision=rev,split="train",streaming=True)
+        ds=load_dataset(name,r1_config,**kw)
         it=iter(ds)
         try:yield from itertools.islice(it,scan)
         finally:
@@ -105,7 +138,7 @@ def build(out,blocked,cap,openmath_scan,r1_scan,split="train_1M",r1_config="defa
         if r1_scan:yield "openr1",rows("openr1",r1_scan),max(1,cap//5) if openmath_scan else cap
         if openmath_scan:yield "openmath",rows("openmath",openmath_scan),cap
     report=write_corpus(streams(),excluded,out,cap)
-    report.update(openmath_split=split,r1_config=r1_config,requested_cap=cap)
+    report.update(openmath_split=split,r1_config=r1_config,requested_cap=cap,openmath_reader="local_parquet_serial_batches")
     (Path(out)/"manifest.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     return report
 

@@ -48,3 +48,15 @@ class PublicCorpusTest(unittest.TestCase):
             m=write_corpus([("openmath",stream,1)],set(),Path(tmp)/"corpus",1)
             self.assertEqual(m["records"],1)
             self.assertEqual(closed,[True])
+
+    def test_local_parquet_scan(self):
+        import importlib.util
+        if importlib.util.find_spec("pyarrow") is None:self.skipTest("pyarrow in public corpus workflow")
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        from rhmath_micro.public_corpus import parquet_rows
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"fixture.parquet"
+            row=self.row();pq.write_table(pa.Table.from_pylist([row]*200),p,row_group_size=50)
+            self.assertEqual(list(parquet_rows(p,129)),[row]*129)
+            self.assertEqual(list(parquet_rows(p,0)),[])

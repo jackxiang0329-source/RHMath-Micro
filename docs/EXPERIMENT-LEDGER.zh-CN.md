@@ -170,3 +170,6 @@ OpenR1第二阶段扫描4000、候选1226；截断1→1，生成393.74→373.33�
 
 ### 首次公开语料实跑与退出修复（2026-12-08）
 [48096406175/job147583610825](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48096406175/job/147583610825) 依赖检查及3项专项测试通过；实际扫描OpenMathInstruct-2 4287条，准入2000条（非逐步证明认证），排除题哈希5671，语料SHA256 346a870a230c102c60561987b5c9bc09080102d836b63df7c7d479d680c35401。进程输出清单后在解释器退出阶段发生 PyGILState_Release fatal error，exit 134，未归档语料清单、训练步骤跳过、0次更新。修复为达到配额时显式关闭生成器和底层流，释放对象并GC，限制Arrow线程池，关闭Xet路径，增加提前关闭测试；保留原筛选门槛，重新运行同一有界试验。修复尚待实际CI确认，不声称已完成训练或数学提升。
+
+### 公共大语料入口真实失败与修复（2026-12-08）
+[48096406175](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48096406175) 单测通过，实际准入在远程数据流中出现 `Fatal Python error: PyGILState_Release`，退出134；未完成语料构建或权重更新。不能将其视为已训练2000条。OpenMath改用固定版本本地Parquet分片、串行128行批读取、扫描上限、无Arrow并行解码，避免原远程异步迭代路径；独立固定PyArrow22.0.0、关闭Xet并添加本地Parquet扫描测试。上游数据卡 https://huggingface.co/datasets/nvidia/OpenMathInstruct-2/blob/main/README.md 及分片目录仅作路径依据，运行时仍校验固定版本与许可。OpenR1仍为原流式候选，本次不启用。原生崩溃具体底层原因尚未独立定位，修复待真实验证，不声称已消除全部崩溃。
