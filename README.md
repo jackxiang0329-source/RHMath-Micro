@@ -64,3 +64,13 @@ Mathlib 4.19.0 真实核验八个一般性命题，无 sorryAx。32 类受控课
 - [本轮真实实验记录](docs/progress/2026-12-08-PLANNER-TRAINING.md)
 
 36类受控数学运算，完整111/111、课程专项53/53、公开参考41/41、拒答15/15。Qwen原始规划正确1/12、超域错误候选2/4，96条专项计划LoRA和12道外部证明分解实验已启动但未核实完成，不宣称神经模型正确率提升。私有资料与评测隔离原则不变。
+
+## 已训练数学规划器与本地助手
+- [专项训练真实结果](docs/progress/2026-12-08-PLANNER-SUCCESS.md)
+- [固定权重迁移评测](docs/PLANNER-TRANSFER.zh-CN.md)
+- [本地数学助手入口](docs/LOCAL-MATH-ASSISTANT.zh-CN.md)
+- [一般有限随机过程](docs/MARKOV-GENERAL.zh-CN.md)
+- [教材公式入口](docs/FORMULA-INPUT.zh-CN.md)
+- [外部证明策略对照](docs/EXTERNAL-PROOF-POLICY.zh-CN.md)
+
+96条LoRA真实训练成功，原开发集候选正确1/12→10/12、错误负例2/4→0/4，评测时间72.63→60.52秒；非盲测或原题语义认证。外部固定分解策略1/12，博士0/6；39类受控运算，61项课程专项，已核实完整125项测试通过。新迁移评测与证明策略对照在途，模型真实本地入口、私有资料全量索引和Windows端到端仍待验证。
