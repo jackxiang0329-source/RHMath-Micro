@@ -55,3 +55,12 @@ Mathlib 4.19.0 真实核验八个一般性命题，无 sorryAx。32 类受控课
 - [真实实验审计](docs/progress/2026-12-08-GENERAL-PROOF-PLANNER.md)
 
 35 类受控运算，100/100 完整测试，48/48 课程专项。外部本科/博士固定策略基线 0/12，Mathlib 4.28 环境实际完成；语义规划仅返回待核验候选。真实 Qwen 规划实验仍在运行，未取得结果。
+
+## 语义规划专项训练与通用表达式
+- [数学计划专项LoRA](docs/PLANNER-ADAPT.zh-CN.md)
+- [外部证明目标分解及诊断](docs/EXTERNAL-PROOF-DIAGNOSTICS.zh-CN.md)
+- [实有理不等式完整解集](docs/RATIONAL-INEQUALITY.zh-CN.md)
+- [教材记号适配](docs/MATH-NOTATION.zh-CN.md)
+- [本轮真实实验记录](docs/progress/2026-12-08-PLANNER-TRAINING.md)
+
+36类受控数学运算，完整111/111、课程专项53/53、公开参考41/41、拒答15/15。Qwen原始规划正确1/12、超域错误候选2/4，96条专项计划LoRA和12道外部证明分解实验已启动但未核实完成，不宣称神经模型正确率提升。私有资料与评测隔离原则不变。
