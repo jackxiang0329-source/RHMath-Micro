@@ -37,5 +37,21 @@
       "after": 3
     }
   },
-  "scope": "公开形式化单策略生成及内核评分，非盲测或自然语言证明。续训权重尚未独立重载验证，不作为通用默认模型。CI归档会过期，不是永久模型发布。"
+  "scope": "公开形式化单策略生成及内核评分，非盲测或自然语言证明。BF16新进程已独立核验权重并复现全部37题内核状态，FP32新进程对照尚未验收。不作为通用默认模型，CI归档有限保留。",
+  "independent_bf16": {
+    "run_id": 48028516748,
+    "job_id": 147347207818,
+    "weight_sha256": "613bf029d8a5b8d103c5465bac13bb3302b025da63f7d4d3c35623fad2976e13",
+    "total": 37,
+    "verified": 13,
+    "response_matches": 35,
+    "status_matches": 37,
+    "lost_success": 0,
+    "new_success": 0,
+    "generation_seconds": 44.417093923,
+    "verification_seconds": 36.970805599,
+    "load_seconds": 13.977502081,
+    "peak_rss_kib": 2649092,
+    "scope": "BF16底座及PEFT默认适配器精度；CPU两线程，非Windows实测；无新题泛化测试。"
+  }
 }
