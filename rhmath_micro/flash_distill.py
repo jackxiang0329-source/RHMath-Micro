@@ -5,6 +5,7 @@ import itertools
 import json
 import random
 import re
+import shutil
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -111,6 +112,13 @@ def fit_examples(rows, tok, steps):
     return list(itertools.islice((example for batch in ordered for example in batch if example), steps))
 
 
+def training_stop(remaining, cases, train_only=False):
+    """保守预留阶段保存和后测时间；不以软预算声称硬实时。"""
+    if not isinstance(cases,int) or cases<=0:
+        raise ValueError("evaluation count")
+    reserve=30 if train_only else 2*cases*(EVAL_SECONDS+2)+60
+    return remaining<=reserve
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--data", required=True, type=Path)
@@ -118,6 +126,8 @@ def main():
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--steps", type=int, choices=(32,64,96), default=64)
     p.add_argument("--audit-only", action="store_true")
+    p.add_argument("--train-only", action="store_true", help="只保存训练阶段，另行独立评测；不自动晋级")
+    p.add_argument("--minutes",type=int,choices=(20,30,40),default=30)
     p.add_argument("--allow-download", action="store_true")
     args = p.parse_args()
     if not args.audit_only and args.blocked is None:
@@ -151,7 +161,7 @@ def main():
     from transformers import AutoModelForImageTextToText, AutoTokenizer
     torch.set_num_threads(2)
     torch.manual_seed(42)
-    deadline = time.monotonic()+30*60
+    deadline = time.monotonic()+args.minutes*60
     if not assess(*snapshot(), planned_gib=7)["allowed"]:
         raise RuntimeError("CPU memory preflight")
 
@@ -175,7 +185,8 @@ def main():
     save(args.out/"manifest.json",
          dict(train=[{k:r[k] for k in ("key","topic","source","task_id","solution_sha256")}
                      | {"target_tokens":len(s)} for r,_,s in fit],
-              heldout=tests, context=CONTEXT, eval_tokens=EVAL_TOKENS, seed=42, steps=args.steps))
+              heldout=tests, context=CONTEXT, eval_tokens=EVAL_TOKENS, seed=42, steps=args.steps,
+              train_only=args.train_only,minutes=args.minutes))
     model = get_peft_model(base, LoraConfig(task_type="CAUSAL_LM", r=8, lora_alpha=16,
                                            lora_dropout=0,
                                            target_modules=["q_proj","v_proj"]))
@@ -184,9 +195,28 @@ def main():
     model.train()
     logs = []
     start = time.monotonic()
+    last_stage=None
+    def stage_save():
+        nonlocal last_stage
+        # 仅在安全步骤完成后写入新目录；保留前一个完整阶段。
+        stage=args.out/("stage-%04d"%len(logs))
+        tmp=args.out/(".stage-%04d.tmp"%len(logs))
+        tmp.mkdir()
+        model.save_pretrained(tmp/"adapter",safe_serialization=True)
+        weight=digest((tmp/"adapter/adapter_model.safetensors").read_bytes())
+        meta=dict(status="trained_not_evaluated",student=STUDENT,student_revision=STUDENT_REVISION,
+                  steps=len(logs),target_tokens=sum(r["target_tokens"] for r in logs),
+                  weight_sha256=weight,training_seconds=time.monotonic()-start,promotion="not_approved")
+        save(tmp/"steps.json",logs)
+        save(tmp/"metrics.json",meta)
+        tmp.rename(stage)
+        last_stage=stage
+        report.update(**meta,latest_stage=stage.name)
+        save(args.out/"metrics.json",report)
+        print(json.dumps(dict(phase="checkpoint",**meta)),flush=True)
+
     for row, prefix, target in fit:
-        check()
-        if deadline-time.monotonic() <= 2*len(tests)*EVAL_SECONDS+30:
+        if runtime_reason(args.out) or training_stop(deadline-time.monotonic(),len(tests),args.train_only):
             break
         ids = torch.tensor([prefix+target])
         labels = torch.tensor([[-100]*len(prefix)+target])
@@ -198,23 +228,38 @@ def main():
         torch.nn.utils.clip_grad_norm_(params, 1.0, error_if_nonfinite=True)
         opt.step()
         logs.append(dict(key=row["key"], target_tokens=len(target), loss=float(loss.detach())))
-        if len(logs)%8==0:
-            print(json.dumps(dict(phase="train", step=len(logs), **logs[-1])), flush=True)
+        print(json.dumps(dict(phase="train",step=len(logs),**logs[-1])),flush=True)
+        if runtime_reason(args.out):
+            break
+        if len(logs)%2==0:
+            stage_save()
     if not logs:
+        report.update(status="no_update_within_budget",steps=0)
+        save(args.out/"metrics.json",report)
         raise RuntimeError("no training updates within bounded session")
-    adapter = args.out/"adapter"
-    model.save_pretrained(adapter, safe_serialization=True)
-    report.update(status="trained_not_evaluated", steps=len(logs), training_seconds=time.monotonic()-start,
-                  target_tokens=sum(r["target_tokens"] for r in logs),
-                  weight_sha256=digest((adapter/"adapter_model.safetensors").read_bytes()))
-    save(args.out/"steps.json", logs)
-    save(args.out/"metrics.json", report)
+    if not runtime_reason(args.out) and (last_stage is None or report.get("steps")!=len(logs)):
+        stage_save()
+    if last_stage is None:
+        raise RuntimeError("no safe complete stage")
+    if runtime_reason(args.out):
+        # 不在资源不足时复制权重或继续评测，阶段目录仍可审计。
+        raise RuntimeError("resource guard after completed updates; saved stage retained")
+    adapter=args.out/"adapter"
+    shutil.copytree(last_stage/"adapter",adapter)
+    # 仅将真正保存的更新纳入顶层记录。
+    save(args.out/"steps.json",logs[:report["steps"]])
+    save(args.out/"metrics.json",report)
+    if args.train_only:
+        print(json.dumps(dict(phase="train_only",**report)),flush=True)
+        return
+    if report["steps"]!=len(logs):
+        raise RuntimeError("unsaved updates; no paired evaluation of different weights")
 
     def score(label):
         scored = []
         for case in tests:
             check()
-            row = evaluate(model, tok, [case], EVAL_TOKENS, EVAL_SECONDS, retain_response=True)["rows"][0]
+            row = evaluate(model, tok, [case], EVAL_TOKENS, min(EVAL_SECONDS,max(.1,deadline-time.monotonic())), retain_response=True)["rows"][0]
             row.update(domain=case["domain"],family=case["family"],complete=not row["truncated"],
                        **score_response(row["response"], not row["truncated"], case["answer"]))
             scored.append(row)

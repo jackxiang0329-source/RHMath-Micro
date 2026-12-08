@@ -1,6 +1,6 @@
 import unittest
 
-from rhmath_micro.flash_distill import admit, heldout, select
+from rhmath_micro.flash_distill import admit, heldout, select, training_stop
 from rhmath_micro.openmath_distill import qkey
 
 
@@ -45,3 +45,10 @@ class FlashDistillTests(unittest.TestCase):
         self.assertEqual(len(cases), 9)
         self.assertEqual(len({r["key"] for r in cases}), 9)
         self.assertEqual({r["domain"] for r in cases}, {"school", "university", "graduate"})
+
+    def test_stage_and_evaluation_time_reserve(self):
+        self.assertTrue(training_stop(1000,9))
+        self.assertFalse(training_stop(1200,9))
+        self.assertFalse(training_stop(120,9,True))
+        self.assertTrue(training_stop(30,9,True))
+        with self.assertRaises(ValueError):training_stop(100,0)

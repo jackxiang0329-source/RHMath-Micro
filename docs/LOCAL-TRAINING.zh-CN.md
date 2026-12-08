@@ -70,3 +70,6 @@ python -m rhmath_micro.local_sft train --corpus ~/.rhmath-micro/private-train.js
 ## 6. 待验收与历史来源
 
 Windows真实安装/运行、温度自动保护、精确恢复、独立权重择优、签名EXE、GPU真实训练与完整64K仍未验证或实现。以[实验账本](EXPERIMENT-LEDGER.zh-CN.md)更新真实结果。原[Windows说明](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/WINDOWS-TRAINER.zh-CN.md)、[双轨硬件保护](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/LOCAL-TRAINING.zh-CN.md)、[云端](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/CLOUD-TRAINING.zh-CN.md)、[有效学习](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/TRAINING-GAIN.zh-CN.md)、[私有SFT](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/LOCAL-SFT.zh-CN.md)原文保留。
+
+### 0.8B蒸馏阶段保护
+公开Flash蒸馏实验支持 `--train-only` 与 `--minutes 20/30/40`，每2步保存完整阶段适配器及摘要；可与独立评测分离，避免后测挤占训练会话。原归档使用专门恢复入口进行同题前后配对评测，不自动采用权重。此为实验命令，不是Windows GUI默认选项；未证明0.8B比现有Lite/Core更快。阶段权重不能视为优化器精确恢复，未获独立收益前不得续训为主力。
