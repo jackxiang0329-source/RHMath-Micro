@@ -1,0 +1,41 @@
+name: Pure neural long reasoning budget probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/long-reasoning.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - base: qwen
+            thinking: 'on'
+          - base: qwen
+            thinking: 'off'
+          - base: minicpm
+            thinking: native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements-academic.txt
+      - run: python -m unittest discover -s tests -p 'test_long_reasoning.py' -v
+      - run: python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -r requirements-compare.txt
+      - run: python -m rhmath_micro.long_reasoning --base ${{ matrix.base }} --thinking "${{ matrix.thinking }}" --max-new 2048 --allow-download --out artifacts/long-reasoning.json
+        env:
+          OMP_NUM_THREADS: '2'
+          HF_HUB_DISABLE_TELEMETRY: '1'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: long-${{ matrix.base }}-${{ matrix.thinking }}-${{ github.sha }}
+          path: artifacts/long-reasoning.json
+          if-no-files-found: error
+          retention-days: 14
