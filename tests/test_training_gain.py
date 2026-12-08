@@ -24,15 +24,29 @@ class TrainingGainTest(unittest.TestCase):
         self.assertEqual(assess_gain(a,[row("a",False,complete=False)],["a"])["decision"],"reject_regression")
         with self.assertRaises(ValueError):assess_gain(a,a+a,["a"])
         with self.assertRaises(ValueError):assess_gain(a,[row("a",True,complete=False)],["a"])
+    def test_incomplete_swap_is_regression(self):
+        before=[row("a",False),row("b",False,complete=False)]
+        after=[row("a",False,complete=False),row("b",True)]
+        gate=assess_gain(before,after,["a","b"])
+        self.assertEqual(gate["decision"],"reject_regression")
+        self.assertIn("academic:newly_incomplete",gate["reasons"])
+
     def test_stage_digest_and_final(self):
         with tempfile.TemporaryDirectory() as d:
             run=Path(d);stage=run/"stage-0008";adapter=stage/"adapter";adapter.mkdir(parents=True)
             w=adapter/"adapter_model.safetensors";w.write_bytes(b"synthetic fixture")
             h=hashlib.sha256(w.read_bytes()).hexdigest()
             def put(p,x):p.write_text(json.dumps(x),encoding="utf-8")
-            m=stage/"metrics.json";put(m,dict(base="b",base_revision="r",weight_sha256=h))
-            put(run/"manifest.json",dict(base="b",base_revision="r",dev_keys=["a"]))
-            put(run/"metrics.json",dict(status="completed_development",latest_stage=stage.name,weight_sha256=h,before=[row("a",False)],after=[row("a",True)]))
+            m=stage/"metrics.json";put(m,dict(base="b",base_revision="r",weight_sha256=h,steps=8,target_tokens=100))
+            put(run/"manifest.json",dict(base="b",base_revision="r",dev_keys=["a"],settings={"steps":8}))
+            put(run/"metrics.json",dict(status="completed_development",latest_stage=stage.name,weight_sha256=h,steps=8,target_tokens=100,before=[row("a",False)],after=[row("a",True)]))
             self.assertEqual(checked_stage(m)["decision"],"development_candidate")
+            self.assertEqual(checked_stage(m,adapter)["decision"],"development_candidate")
+            with self.assertRaises(ValueError):checked_stage(m,run/"other-adapter")
+            rp=run/"metrics.json";original=json.loads(rp.read_text(encoding="utf-8"))
+            for change in ({"steps":7},{"target_tokens":99},{"stop_reason":"user_stop"}):
+                put(rp,{**original,**change})
+                with self.assertRaises(ValueError):checked_stage(m)
+            put(rp,original)
             w.write_bytes(b"changed")
             with self.assertRaises(ValueError):checked_stage(m)

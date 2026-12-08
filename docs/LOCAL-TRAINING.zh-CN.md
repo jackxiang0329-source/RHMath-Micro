@@ -48,9 +48,9 @@ python -m rhmath_micro.cloud_train --device cpu --base qwen --source original --
 
 ## 4. 有效学习与权重继承
 
-`training_gain.assess_gain` 检查同题、同域、完整前后记录，分学科逐题得失。旧题丢失或截断增加判 `reject_regression`，即使净正确率增加；记录不全判 `incomplete`；无新增正确或速度收益判 `no_demonstrated_gain`。新增正确且无退化为 `development_candidate`；正确不变、至少一题正确且总生成耗时下降≥10%为 `speed_candidate`，须重复测速。严格初筛可能误拒有价值波动，不是统计显著性检验。
+`training_gain.assess_gain` 检查同题、同域、完整前后记录，分学科逐题得失。旧题丢失或任一道原本完整的题变成截断（即使总截断数不变）判 `reject_regression`，即使净正确率增加；记录不全判 `incomplete`；无新增正确或速度收益判 `no_demonstrated_gain`。新增正确且无退化为 `development_candidate`；正确不变、至少一题正确且总生成耗时下降≥10%为 `speed_candidate`，须重复测速。严格初筛可能误拒有价值波动，不是统计显著性检验。
 
-所有结果默认 `promotion=not_approved`；独立未见题、旧知识、跨学科与完整证明复核合格才允许主力候选。管理器核验最终阶段、运行身份、权重SHA、开发收益，仍须人工确认独立评测。不得自动继承退化权重。显式 `--parent-adapter` 与 `--parent-manifest` 必须成对，底座和revision一致，只使用可信safetensors，不加载pickle。阶段热启动重建优化器及数据顺序；真正精确断点需保存优化器、随机数状态、数据游标、配置，尚未完成。训练损失下降不代表数学学习。
+所有结果默认 `promotion=not_approved`；独立未见题、旧知识、跨学科与完整证明复核合格才允许主力候选。管理器核验最终阶段、运行身份、权重SHA、开发收益，仍须人工确认独立评测。不得自动继承退化权重。显式 `--parent-adapter` 与 `--parent-manifest` 必须成对；公开训练命令与管理器共用收益门槛，核对最终阶段、计划/实际更新数、监督token、停止原因及对应adapter路径，底座和revision一致，只使用可信safetensors，不加载pickle。仍须人工确认独立未见评测；本地JSON和哈希不构成可信评审签名。旧阶段缺少必要元数据时拒绝热启动。阶段热启动重建优化器及数据顺序；真正精确断点需保存优化器、随机数状态、数据游标、配置，尚未完成。训练损失下降不代表数学学习。
 
 ## 5. 私有数学资料训练
 

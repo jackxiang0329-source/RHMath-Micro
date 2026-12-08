@@ -33,7 +33,7 @@ def assess_gain(before, after, expected_keys):
     reasons=[]
     for d,v in domains.items():
         if v["lost"]:reasons.append(d+":previously_correct_lost")
-        if v["after_incomplete"]>v["before_incomplete"]:reasons.append(d+":more_incomplete")
+        if any(a[k]["complete"] and not b[k]["complete"] for k in groups[d]):reasons.append(d+":newly_incomplete")
     if reasons:decision="reject_regression"
     elif total["gained"]>0:decision="development_candidate"
     elif total["before_correct"]>0 and total["before_seconds"]>0 and total["after_seconds"]<=0.9*total["before_seconds"]:decision="speed_candidate"
@@ -41,9 +41,12 @@ def assess_gain(before, after, expected_keys):
     return dict(decision=decision,promotion="not_approved",reasons=reasons,total=total,domains=domains,
         scope="development only; independent unseen evaluation and proof review required before promotion")
 
-def checked_stage(manifest):
+def checked_stage(manifest, adapter=None):
     """仅完整会话及非退化开发候选可进入人工独立复核。"""
-    m=Path(manifest).resolve()
+    m=Path(manifest).expanduser().resolve()
+    if m.name!="metrics.json":raise ValueError("expected stage metrics.json")
+    if adapter is not None and Path(adapter).expanduser().resolve()!=(m.parent/"adapter").resolve():
+        raise ValueError("adapter must belong to evaluated stage")
     stage=json.loads(m.read_text(encoding="utf-8"))
     run=m.parent.parent
     report=json.loads((run/"metrics.json").read_text(encoding="utf-8"))
@@ -52,6 +55,11 @@ def checked_stage(manifest):
         raise ValueError("not a completed evaluated final stage")
     if stage.get("weight_sha256")!=report.get("weight_sha256") or stage.get("base")!=config.get("base") or stage.get("base_revision")!=config.get("base_revision"):
         raise ValueError("stage/run identity mismatch")
+    if report.get("steps")!=stage.get("steps") or report.get("steps")!=config.get("settings",{}).get("steps") or type(stage.get("steps")) is not int or stage["steps"]<=0 or m.parent.name!="stage-%04d"%stage["steps"]:
+        raise ValueError("stage update count mismatch")
+    if report.get("target_tokens")!=stage.get("target_tokens") or type(stage.get("target_tokens")) is not int or stage["target_tokens"]<=0:
+        raise ValueError("stage token count mismatch")
+    if report.get("stop_reason") is not None:raise ValueError("stopped stage cannot be inherited")
     w=m.parent/"adapter"/"adapter_model.safetensors"
     if not w.is_file() or w.is_symlink() or not 0<w.stat().st_size<=200_000_000 or hashlib.sha256(w.read_bytes()).hexdigest()!=stage.get("weight_sha256"):
         raise ValueError("stage weight digest mismatch")

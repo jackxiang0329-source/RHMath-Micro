@@ -153,6 +153,10 @@ def main():
             if replay:ordered.append(replay.pop(0))
         fit=ordered
     fit=fit[:a.steps]
+    # CLI 与图形界面使用同一开发收益门槛，不允许绕过完整阶段检查。
+    if a.parent_adapter:
+        from .training_gain import checked_stage
+        checked_stage(a.parent_manifest,a.parent_adapter)
     parent,pm=adapter_info(a.parent_adapter,a.parent_manifest,a.base) if a.parent_adapter else (None,None)
     manifest=dict(base=name,base_revision=rev,settings=settings,device=device,dtype=str(dtype),source=source,threads=a.threads,dev_per_topic=a.dev_per_topic,
                   train_keys=[r["key"] for r,_,_ in fit],dev_keys=[r["key"] for r in dev],
