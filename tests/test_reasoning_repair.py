@@ -28,12 +28,20 @@ class ReasoningRepairTests(unittest.TestCase):
             only_errors(train, attempts)
 
     def test_order_prefers_math_and_stops_on_partial_reports(self):
-        rows = {"fast": dict(n=9, correct=1, incomplete=0, seconds=1),
-                "better": dict(n=9, correct=2, incomplete=1, seconds=100)}
+        rows = {"fast": dict(n=9, correct=1, answer_correct=1, incomplete=0, seconds=1),
+                "better": dict(n=9, correct=2, answer_correct=3, incomplete=1, seconds=100)}
         self.assertEqual(choose(rows, 9), "better")
         rows["fast"]["n"] = 8
         with self.assertRaises(ValueError):
             choose(rows, 9)
+
+    def test_finished_first_line_survives_cutoff_without_claiming_complete_proof(self):
+        self.assertEqual(score_response("Answer: 4\nThe proof", False, "4"),
+                         dict(parsed="4", answer_correct=True, correct=False))
+        self.assertIsNone(score_response("Answer: 4", False, "4")["parsed"])
+        row = dict(key="radical-2", complete=False,
+                   **score_response("Answer: 4\nThe proof", False, "3"))
+        self.assertEqual(only_errors([make("radical", 2)], [row]), [make("radical", 2)])
 
     def test_closed_forms_against_enumeration(self):
         for k in (2, 4, 5, 7, 9):

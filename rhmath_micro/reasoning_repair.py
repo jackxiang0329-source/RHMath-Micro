@@ -1,9 +1,9 @@
 """CPU 底座对照与真实错误定向 LoRA。迁移题只用于评测。"""
 import argparse
-import gc
 import hashlib
 import json
 import math
+import multiprocessing
 import random
 import time
 from fractions import Fraction
@@ -24,6 +24,7 @@ BASES = {
 }
 MAX_NEW = 192
 MAX_CONTEXT = 512
+ANSWER_PREFIX = "Answer:"
 
 
 def digest(data):
@@ -39,21 +40,29 @@ def write(path, value):
 
 
 def prompt(tokenizer, question):
-    messages = [{"role": "user", "content": question + "\nGive a concise complete justification. "
-                 "End with a line of the form Answer: <exact integer or fraction>."}]
-    return tokenizer.apply_chat_template(messages, tokenize=False,
-                                         add_generation_prompt=True, enable_thinking=False)
+    messages = [{"role": "user", "content": question + "\nFirst line: Answer: <exact integer or fraction>. "
+                 "Then give the key justification in at most three short sentences. "
+                 "Omit headings and do not repeat the question."}]
+    rendered = tokenizer.apply_chat_template(messages, tokenize=False,
+                                              add_generation_prompt=True, enable_thinking=False)
+    return rendered + ANSWER_PREFIX
 
 
 def score_response(response, complete, answer):
-    value = terminal(response)
-    return dict(parsed=value, correct=bool(complete and value is not None
-                                          and Fraction(value) == Fraction(answer)))
+    first, newline, _ = response.lstrip().partition("\n")
+    first = first.replace("Answer: Answer:", "Answer:", 1)
+    value = terminal(first) if newline or complete else None
+    if value is None and complete:
+        value = terminal(response)
+    answer_correct = value is not None and Fraction(value) == Fraction(answer)
+    return dict(parsed=value, answer_correct=answer_correct,
+                correct=bool(complete and answer_correct))
 
 
 def summarise(rows):
     timings = sorted(row["seconds"] for row in rows)
     data = dict(n=len(rows), correct=sum(row["correct"] for row in rows),
+                answer_correct=sum(row["answer_correct"] for row in rows),
                 incomplete=sum(not row["complete"] for row in rows),
                 parsed=sum(row["parsed"] is not None for row in rows),
                 seconds=sum(timings), tokens=sum(row["tokens"] for row in rows))
@@ -64,19 +73,20 @@ def summarise(rows):
 
 
 def only_errors(train, attempts):
-    """只选确实输出了错误终答的训练题。解析失败和截断单独归档。"""
+    """只选已给出错误数值的训练题。证明截断不抹去已换行的答案。"""
     index = {case.key: case for case in train}
     keys = [row["key"] for row in attempts]
     if len(set(keys)) != len(keys) or not set(keys) <= index.keys():
         raise ValueError("training attempt identity mismatch")
-    return [index[row["key"]] for row in attempts if row["complete"]
-            and row["parsed"] is not None and not row["correct"]]
+    return [index[row["key"]] for row in attempts
+            if row["parsed"] is not None and not row["answer_correct"]]
 
 
 def choose(reports, expected):
     if not reports or any(report["n"] != expected for report in reports.values()):
         raise ValueError("incomplete base comparison")
     return min(reports, key=lambda name: (-reports[name]["correct"],
+                                         -reports[name]["answer_correct"],
                                          reports[name]["incomplete"], reports[name]["seconds"]))
 
 
@@ -105,6 +115,14 @@ class Experiment:
                       local_files_only=not self.allow_download)
         start = time.monotonic()
         tok = AutoTokenizer.from_pretrained(name, **params)
+        if key == "scaler":
+            # 用固定上游 tokenizer.json 的原始 ByteLevel 解码器。
+            from tokenizers import Tokenizer
+            from transformers.utils.hub import cached_file
+            tok.backend_tokenizer.decoder = Tokenizer.from_file(
+                cached_file(name, "tokenizer.json", revision=revision,
+                            local_files_only=not self.allow_download)
+            ).decoder
         model = AutoModelForCausalLM.from_pretrained(name, dtype=torch.bfloat16,
                                                      low_cpu_mem_usage=True, **params)
         if model.config.model_type != arch or tok.eos_token_id is None:
@@ -136,7 +154,7 @@ class Experiment:
                                      else tok.eos_token_id)
             seconds = time.monotonic()-started
             generated = seq[0, ids.shape[1]:].tolist()
-            raw = tok.decode(generated, skip_special_tokens=True)
+            raw = ANSWER_PREFIX + tok.decode(generated, skip_special_tokens=True)
             complete = bool(generated and generated[-1] in eos)
             row = dict(key=case.key, domain=case.level, family=case.family,
                        complete=complete, tokens=len(generated), seconds=seconds,
@@ -154,11 +172,11 @@ class Experiment:
         fit = []
         for case in errors:
             prefix = tok.encode(prompt(tok, case.question), add_special_tokens=False)
-            target = tok.encode(f"{case.proof}\nAnswer: {case.answer}",
+            target = tok.encode(f" {case.answer}\n{case.proof}",
                                 add_special_tokens=False)+[tok.eos_token_id]
             if len(prefix)+len(target) <= MAX_CONTEXT:
                 fit.append((case, prefix, target))
-        if len(fit) < 3:
+        if not fit:
             return model, []
         model = get_peft_model(model, LoraConfig(task_type="CAUSAL_LM", r=8, lora_alpha=16,
                                                lora_dropout=0, target_modules=["q_proj", "v_proj"]))
@@ -188,47 +206,78 @@ class Experiment:
         return model, results
 
 
+def peak_memory():
+    try:
+        import resource
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    except ImportError:
+        return None
+
+
+def screen_candidate(out, deadline, allow_download, key):
+    import torch
+    torch.manual_seed(42)
+    torch.set_num_threads(2)
+    exp = Experiment(out, 30, allow_download)
+    exp.deadline = deadline
+    model, tok, load_seconds = exp.load(key)
+    rows = exp.evaluate(model, tok, splits()["select"], "select-"+key)
+    write(out/f"screen-{key}.json",
+          dict(**summarise(rows), load_seconds=load_seconds, peak_rss_kib_linux=peak_memory()))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out", required=True)
     p.add_argument("--minutes", type=int, choices=range(10, 31), default=25)
     p.add_argument("--allow-download", action="store_true")
     a = p.parse_args()
-    import torch
-    torch.manual_seed(42)
-    torch.set_num_threads(2)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=False)
     groups = splits()
     manifest = {name: write(out/f"data-{name}.json", serialise(rows)) for name, rows in groups.items()}
     write(out/"manifest.json", dict(data_sha256=manifest, models=BASES,
                                    dtype="bfloat16", max_new=MAX_NEW, max_context=MAX_CONTEXT,
-                                   seed=42, threads=2, learning_rate=5e-5, minutes=a.minutes))
+                                   seed=42, threads=2, learning_rate=5e-5, minutes=a.minutes,
+                                   protocol="answer-first, then proof"))
     exp = Experiment(out, a.minutes, a.allow_download)
     reports = {}
+    worker = multiprocessing.get_context("spawn")
     for key in BASES:
-        model, tok, load_seconds = exp.load(key)
-        rows = exp.evaluate(model, tok, groups["select"], "select-"+key)
-        reports[key] = dict(**summarise(rows), load_seconds=load_seconds)
+        exp.check()
+        process = worker.Process(target=screen_candidate,
+                                 args=(out, exp.deadline, a.allow_download, key))
+        process.start()
+        process.join(timeout=max(0, exp.deadline-time.monotonic()))
+        if process.is_alive():
+            process.terminate()
+            process.join()
+            raise RuntimeError(f"screening time budget: {key}")
+        if process.exitcode:
+            raise RuntimeError(f"screening failed: {key} ({process.exitcode})")
+        reports[key] = json.loads((out/f"screen-{key}.json").read_text(encoding="utf-8"))
         write(out/"selection.json", reports)
         print(json.dumps(dict(phase="selection", model=key, **reports[key])), flush=True)
-        del model, tok
-        gc.collect()
     winner = choose(reports, len(groups["select"]))
     report = dict(winner=winner, selection=reports, status="partial",
                   promotion="not_approved", scope="pure model; final answer score; proof review separate")
     write(out/"metrics.json", report)
+    import torch
+    torch.manual_seed(42)
+    torch.set_num_threads(2)
     model, tok, _ = exp.load(winner)
     training = list(groups["train"])
     random.Random(42).shuffle(training)
     attempts = exp.evaluate(model, tok, training[:12], "mine")
     errors = only_errors(training, attempts)
     report.update(mined=summarise(attempts), confirmed_errors=[row.key for row in errors])
-    if len(errors) < 3:
+    if not errors:
         report["status"] = "insufficient_confirmed_errors"
     else:
         holdout = groups["transfer"] + groups["select"]
-        before = exp.evaluate(model, tok, holdout, "before")
+        before = exp.evaluate(model, tok, groups["transfer"], "before-transfer")
+        before += json.loads((out/f"select-{winner}.json").read_text(encoding="utf-8"))
+        write(out/"before.json", before)
         reserve = 1.4*sum(row["seconds"] for row in before)+25
         model, steps = exp.train(model, tok, errors[:6], reserve)
         report.update(steps=len(steps), target_tokens=sum(row["tokens"] for row in steps),
@@ -244,11 +293,7 @@ def main():
                 keys = [case.key for case in groups[name]]
                 report[name] = assess_gain([r for r in before if r["key"] in keys],
                                            [r for r in after if r["key"] in keys], keys)
-    try:
-        import resource
-        report["peak_rss_kib_linux"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    except ImportError:
-        report["peak_rss_kib_linux"] = None
+    report["peak_rss_kib_linux"] = peak_memory()
     write(out/"metrics.json", report)
     print(json.dumps(dict(phase="report", **report), ensure_ascii=False), flush=True)
 
