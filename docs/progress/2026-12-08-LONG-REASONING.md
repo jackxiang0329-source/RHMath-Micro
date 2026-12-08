@@ -1,6 +1,0 @@
-# 64K深度推理目标与实测分级
-用户新增复杂数学题64K Token建议；正式设为65536最大生成预算、128K上下文产品目标，不是强制最少输出。新增 rhmath_micro.long_reasoning 入口，按固定实际模型配置与官方保守上限核验，四档2048/8192/32768/65536，BF16全注意力KV估算，默认缓存模型、显式允许下载；不改RoPE、不静默截断，不包含真实64K压力测试。Qwen3-0.6B官方32K、固定config40960；Qwen2.5-Math-1.5B固定4K；MiniCPM5-1B当前公开config 131072、24层、2KV头、128维，固定项目revision仍由运行时核对。64K总token理想KV缓存约1.5GiB，不含权重、框架、临时张量、系统与其他内存，不能保证16GB运行或速度。
-
-[实际提交5a5ff81](https://github.com/jackxiang0329-source/RHMath-Micro/commit/5a5ff8140f35ec281e31602c06584a0893c480c8)，[长推理真实任务](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48025460088)，三组Qwen思考开/关、MiniCPM原生模板，使用两个既有课程迁移题、最大2048生成token，256/512/1024/2048同序列前缀评分，非独立速度曲线、非秘密盲测。记录时前置测试通过，实际模型推理尚未核实结束。[完整基础CI](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48025460100)：本轮完整基础CI 147/147 通过。
-
-原[强教师蒸馏](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48023764913)、[扩大证明训练](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48023950656)、[1.5B分步训练](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48020714680)本轮检查均未结束，未宣称新训练正确率。暂不启动更多并行重复权重训练，先验收在途结果；后续长推导语料应逐渐增加至2K/4K/8K及更长，完整数学过程审查、保留短题能力，优先长窗口底座及按相同题比较预算，不能将长输出本身视为数学推理提升。当前入口仅原始底座，不含已训练LoRA集成，真实64K、长轨迹SFT、私有资料训练、Windows16GB端到端仍待验证。

@@ -1,33 +1,68 @@
-# GitHub 与 Windows 单机双轨训练、硬件保护及训练时长
+# RHMath-Micro 统一训练手册
 
-2026-12-08 用户确认：继续 GitHub 研发、测试及有界实验，同时建设本地长期训练管理器；单台 16GB 电脑，不新增硬件为默认条件。继承 [单机16GB规范](SINGLE-PC-16GB.zh-CN.md)，核心目标为模型自身数学理解、知识内化、长链证明及速度。
+## 1. 平台与安装
 
-## 双轨分工
-GitHub：版本控制、自动测试、合规短时公开数据实验与权重复现；非无限免费训练集群，不提交私有语料/权重，不默认使用付费算力。本地：长期受控训练、授权私有数学仓库、真实内存/吞吐/温度测量、量化与部署。云端任务本身不占用本机训练计算资源。先建立固定底座、父权重校验、独立评测、分阶段保存，再扩充训练规模。禁止把互不继承的多次训练累计成单模型学习轮次。
+现行路线：GitHub研发、测试及有界公开实验；本地Windows16GB受控长期训练和私有资料；Kaggle/Colab免费GPU暂不可用，保留备用。禁止自动购买资源、收费API、多账号绕配额或上传私有产物。
 
-## 硬件保护
-正常规格内负载一般不会直接损坏硬件，但热量、风扇运行、SSD写入、笔记本电池高温及长期供电都会带来自然损耗。保持散热口畅通、稳定供电、厂商默认功耗与温度保护，禁止超频、禁用热保护或长期无人值守满载。初期2线程、每次30分钟（上限60分钟）、每日1–2小时按空闲时间手动开展；先观察温度、降频、噪声、内存和SSD余量。尽量将CPU温度控制在80℃以下是保守建议而非通用规格，必须根据具体CPU/GPU厂家温度上限和机型散热能力提前暂停，异常气味、关机或持续高温立即停止。笔记本放在硬平面，遵循厂商电池养护建议。不要通过大量分页硬撑超预算训练。
+安装64位 Python 3.11（含 Tcl/Tk），下载/克隆仓库，在根目录PowerShell执行：
 
-本地训练入口新增物理内存启动预检（计划7GiB、保留3GiB）、5GiB输出盘余量、每步前后检查可用内存/磁盘及会话软限时（默认1800秒，上限3600秒），每8步保存完整阶段适配器和哈希。资源不足/中断时优先保留此前完整阶段，不冒险继续；时间限额可在一步完成后保存。非硬限制：加载和单步内部可能越界，未接入CPU温度、进程RSS实时监控、系统空闲检测或硬功耗限制；不能自动保证硬件安全，不建议无人值守。5GiB仅为已缓存模型的输出盘最小余量，不是模型下载空间预算。
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\windows\install-local.ps1
+```
+
+首次安装CPU PyTorch及依赖，之后双击 `windows/start-local.bat`，或在虚拟环境运行 `python -m rhmath_micro.local_trainer`。不修改全局安全策略；首次模型下载需明确勾选，之后可使用本地缓存。当前是源码GUI，非签名EXE，尚未在用户电脑完成真实训练。安装及下载需额外磁盘空间。
+
+| 参数 | 轻量（默认） | 均衡（轻量真机验证后） |
+|---|---:|---:|
+| Qwen3-0.6B CPU FP32 LoRA | rank8 / batch1 | 同左 |
+| 线程 | 2 | 4 |
+| 更新步数 | 32 | 64 |
+| 软会话 | 30分钟 | 60分钟 |
+| 训练上下文 / 输出预算 | 512 / 256 | 同左 |
+| 公开开发题 | 8 | 8 |
+
+管理器提供预检、明确下载授权、训练、日志、协作停止、经复核父权重热启动。默认不启用均衡，不开机自启。公共试训输出 `~/.rhmath-micro/public-runs`，active.lock防重复；崩溃遗留锁仅在确认无训练进程后删除。私有训练独立，不自动上传。
+
+## 2. 硬件保护与时间
+
+正常规格内负载一般不会直接损坏硬件，但发热、风扇、SSD分页与写入、笔记本电池高温及供电带来自然损耗。保持散热畅通，使用厂商默认功耗和保护，不超频、不禁用温控、不无人值守高负载。初期空闲时每次30分钟、每日1–2小时；尽量低于80℃为保守参考，真实上限按具体硬件厂商规格。异常高温、气味、关机或持续降频立即停止。
+
 ```bash
 python -m rhmath_micro.resource_preflight --planned-gib 7 --reserve-gib 3
-python -m rhmath_micro.local_sft train --corpus ~/.rhmath-micro/private-train.jsonl --sha256 <已审阅语料哈希> --out ~/.rhmath-micro/session-001 --steps 128 --max-seconds 1800
 ```
-父适配器需与本地固定Qwen底座/revision匹配，safetensors与SHA256验证通过，且均位于私有目录；仅在独立评测确认值得继承后显式提供：
+
+- 启动检查当前可用物理内存≥10GiB（7GiB计划增量+3GiB余量），管理器输出目录启动至少10GiB磁盘空间。
+- 运行期软检查：可用内存≥3GiB、进程RSS目标≤10GiB、输出盘≥5GiB；Linux可识别核心温度传感器≥80℃停止。Windows通常缺少可用psutil温度读数，必须手动观察。加载、单步和保存瞬时峰值可能越界；线程数不是硬功耗限制。
+- 预检Windows使用GlobalMemoryStatusEx、Linux用MemAvailable，退出码2表示不足或无法读取；不启动训练。保存每8步完整阶段及SHA256，资源不足保留之前阶段，用户停止在安全步骤后保存。
+- 时间估算：目标监督token÷同配置本机实测token/s÷3600。假设30–100 token/s：100万约2.8–9.3小时、1000万约28–93小时、1亿约278–926小时；未含评测/下载/冷却/重训，不是用户真机速度，不保证数学增益。先试训再按实测定长期计划。
+
+## 3. 公开训练命令与跨平台
+
 ```bash
-python -m rhmath_micro.local_sft train --corpus ~/.rhmath-micro/private-train.jsonl --sha256 <语料哈希> --out ~/.rhmath-micro/session-002 --steps 128 --max-seconds 1800 --parent-adapter ~/.rhmath-micro/session-001/stage-0008/adapter --parent-manifest ~/.rhmath-micro/session-001/stage-0008/metrics.json
+python -m rhmath_micro.cloud_train --device cpu --base qwen --source original --precision lora --steps 32 --context 512 --eval-tokens 256 --dev-per-topic 1 --minutes 30 --local-guard --out run-001
 ```
-示例 stage-0008 只是可能的阶段目录，须核对实际存在且经独立评测的权重。阶段热启动重新创建优化器、重排语料，不是精确断点续训；重复语料需按后续课程清单避免无效重复。完整优化器/RNG/数据游标恢复、自动择优、Windows安装器、真正空闲/温度/RSS监控仍待研发。命令不自动下载、上传或启动计划任务。私有产物只留本地，未进行真实本机训练。
 
-## 时长及真实证据
-- [405B公开教师轨迹蒸馏](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48033079365)：Qwen3-0.6B 128步、33177监督token、219.09秒，峰值7180300 KiB，权重11788c5863179adec16a487be9034d109f2f18bc1bf61523f514bd296f0611df，重载一致；教师开发1/4→1/4、学术开发2/4→1/4，未证明能力增益，不自动升级。
-- [MiniCPM5-1B长推导](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48029034030)：16步、20701监督token、224.01秒，开发2/4→2/4。两次均为GitHub Linux CPU训练循环，不等于Windows吞吐量，也未独立重算权重文件哈希。
-- 训练时长估计为目标监督token / 本机同配置实测监督token每秒；长序列、模型精度、CPU、散热、评测和保存会影响结果。假设30–100 token/s，100万token约2.8–9.3小时，1000万约28–93小时，1亿约278–926小时。该速度仅示例，不是本机实测，不能保证达到目标正确率。
-- 先本地少量试训并测量，再按有效训练增益决定数周至数月的迭代安排；超越DeepSeek无可靠固定时限。下一步优先独立验证、抑制退化、评测合格的父权重继承和精确恢复，而非单纯延长运行。
+默认仅缓存模型；需要公开权重下载时显式加 `--allow-download`。CPU预检、固定模型、完整目标不截断、greedy配对开发评测。管理器是优先本机入口，命令例须在非Git目录指定输出或自行保证产物不提交。现行默认学习率2e-5，可选1e-5、5e-5，降低学习率只是待检验假设；记录训练种子、token和生成预算。训练为后评测预留基线耗时1.2倍或60秒，仍是软预算。
 
-## 验收
-新增守卫与估时函数单元测试；训练入口及阶段保存待实际Windows/模型测试，不能用CI通过代替实际硬件保护。需记录实际峰值RSS、温度、实际token/s、阶段权重校验、旧/新题评测、准确率、P50/P95；不因训练任务成功自动升级权重。
+备用GPU：导入 [Kaggle Notebook](../notebooks/RHMath-Micro-Kaggle.ipynb) 或 [Colab Notebook](../notebooks/RHMath-Micro-Colab.ipynb)，手动登录、选择实际可用免费GPU及网络、运行小实验；显式CUDA无GPU时停止，不自动购买或切换CPU。依赖 `requirements-cloud.txt`，CUDA LoRA、BF16/FP16及兼容单卡NF4 QLoRA入口已实现，未真实GPU验证。OpenMath教师路线需固定UGMathBench排除数据、许可、足量完整目标与原有课程回放，禁止训练测试题。云端临时会话可能清除阶段产物，手动下载ZIP。官方说明：[Kaggle](https://www.kaggle.com/docs/notebooks)、[Colab](https://research.google.com/colaboratory/faq.html)。
 
+## 4. 有效学习与权重继承
 
-## 当前执行路线
-免费GPU暂不可用，优先 [Windows本地训练管理器](WINDOWS-TRAINER.zh-CN.md) 轻量公开试训。私有SFT继续独立，云端入口保留；不要自动继承退化权重。
+`training_gain.assess_gain` 检查同题、同域、完整前后记录，分学科逐题得失。旧题丢失或截断增加判 `reject_regression`，即使净正确率增加；记录不全判 `incomplete`；无新增正确或速度收益判 `no_demonstrated_gain`。新增正确且无退化为 `development_candidate`；正确不变、至少一题正确且总生成耗时下降≥10%为 `speed_candidate`，须重复测速。严格初筛可能误拒有价值波动，不是统计显著性检验。
+
+所有结果默认 `promotion=not_approved`；独立未见题、旧知识、跨学科与完整证明复核合格才允许主力候选。管理器核验最终阶段、运行身份、权重SHA、开发收益，仍须人工确认独立评测。不得自动继承退化权重。显式 `--parent-adapter` 与 `--parent-manifest` 必须成对，底座和revision一致，只使用可信safetensors，不加载pickle。阶段热启动重建优化器及数据顺序；真正精确断点需保存优化器、随机数状态、数据游标、配置，尚未完成。训练损失下降不代表数学学习。
+
+## 5. 私有数学资料训练
+
+在授权本机读取固定Git提交的JSON题解或成对TeX exercise/solution；先审核版权与完整数学推导，明确哈希和train分区，排除评测、符号链接和重复题；人工审核声明不是机器证明，近似污染仍需人工检查。详见[使用手册](USAGE.zh-CN.md)。
+
+```bash
+python -m rhmath_micro.local_sft build --manifest ~/.rhmath-micro/approved.json --out ~/.rhmath-micro/private-train.jsonl
+python -m rhmath_micro.local_sft train --corpus ~/.rhmath-micro/private-train.jsonl --sha256 <已审阅语料SHA256> --out ~/.rhmath-micro/session-001 --steps 128 --max-seconds 1800
+```
+
+需要已缓存固定Qwen底座。CPU FP32/rank8/1024上下文、最多512步、会话60–3600秒；不截断目标，不联网、不打印私有文本，清单及权重仅非Git的 `~/.rhmath-micro`。输出 stage-NNNN/adapter 和阶段metrics.json，顶层metrics记录已保存步数。仅经独立评测合格父权重显式热启动；私有入口目前无独立能力评测和真实私有训练。
+
+## 6. 待验收与历史来源
+
+Windows真实安装/运行、温度自动保护、精确恢复、独立权重择优、签名EXE、GPU真实训练与完整64K仍未验证或实现。以[实验账本](EXPERIMENT-LEDGER.zh-CN.md)更新真实结果。原[Windows说明](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/WINDOWS-TRAINER.zh-CN.md)、[双轨硬件保护](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/LOCAL-TRAINING.zh-CN.md)、[云端](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/CLOUD-TRAINING.zh-CN.md)、[有效学习](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/TRAINING-GAIN.zh-CN.md)、[私有SFT](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/LOCAL-SFT.zh-CN.md)原文保留。
