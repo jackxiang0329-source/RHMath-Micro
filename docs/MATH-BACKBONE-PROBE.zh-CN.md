@@ -1,0 +1,2 @@
+# 数学专业底座同预算纯模型对比
+此前Qwen3-0.6B仅答案微调128条，原始/微调均0/16（严格有理数末行），格式16/16、生成大幅缩短但无实际准确率提升。增加Qwen2.5-Math-1.5B-Instruct，官方Apache-2.0固定revision ed26cc9ed72a89baf46a5fa98a1fdba10862ba75，[权重与许可](https://huggingface.co/Qwen/Qwen2.5-Math-1.5B-Instruct/tree/ed26cc9ed72a89baf46a5fa98a1fdba10862ba75)。并列现有Qwen3-0.6B、MiniCPM5-1B；同八个参数迁移开发题（每领域首题）、CPU两线程BF16、同提示要求及256新token贪心，无工具或检索。记录严格末行与标准boxed/LaTeX分数末尾答案解析，拒绝截断与不明确答案，最终数值正确不证明过程。与旧FP32/192token/16题实验不是直接速度对比。记录载入、生成秒数、峰值RSS、逐题响应及版本；未核实结果前不确定最佳底座，也不宣称超越大模型。BF16 CPU实际兼容/速度及16GB Windows需真测；仅开源公开权重，不购买算力。
