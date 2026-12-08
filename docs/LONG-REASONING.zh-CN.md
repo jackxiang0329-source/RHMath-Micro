@@ -8,3 +8,6 @@
 python -m rhmath_micro.long_reasoning --base minicpm --mode max --question "你的数学题" --out ~/.rhmath-micro/long-result.json
 ```
 64K是最大生成预算，实际遇EOS停止；长推理可能耗时很长、错误积累、重复或超出实际内存，未完成64K压力测试。CI采用相同2个既有课程迁移题、BF16 CPU、2线程、2048新token，Qwen思考开/关和MiniCPM原生模板，贪心、无工具、无检索。以同一生成序列的256/512/1024/2048前缀统计完整终止与正确数，不能当各预算独立延迟实测，不能当盲测或整体数学正确率。首次仅探索预算/思考模式是否改善能力；未达到64K真实运行，不宣称64K数学推理已经成功。后续需要长推导训练数据、过程验证、不同长度训练及独立高难度题，不能仅调max_new_tokens代替训练。
+
+## 自定义数学任务与训练权重入口
+自定义--question默认general，--task proof保留量词与证明/反例要求，--task rational才要求精确整数或分数；既有两题数值评测提示不变。新增--adapter 与--adapter-manifest成对传入，核对固定底座名/版本及safetensors摘要、PEFT配置与本地路径，拒绝pickle权重；适配器来源须可信，哈希匹配不代表数学能力安全或正确。Proof-V2登记的manifest可用于本地下载并解压后的adapter目录（该权重只是受限形式策略训练，不适合作为自然语言数学通用默认）。--threads 1～16可显式调整CPU线程；--max-seconds是每道生成的软截止，逐token检查，不保证预填充/模型载入硬超时，0禁用。记录EOS、预算、软超时及其他停止原因，截断不作为正确。未实际执行新权重长推理或64K生成，不能宣称容量目标已达成。
