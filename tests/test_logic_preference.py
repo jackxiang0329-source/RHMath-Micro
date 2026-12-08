@@ -19,3 +19,25 @@ class LogicPreferenceTest(unittest.TestCase):
         self.assertEqual(result["preferred"],1)
         self.assertEqual(result["mean_relative"],3.)
         self.assertEqual(result["mean_chosen_delta"],1.)
+
+    def test_training_archive(self):
+        import tempfile,json,hashlib,random
+        from pathlib import Path
+        from rhmath_micro.logic_preference import checked_training
+        train,_,_=dataset()
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);stage=root/"stage-0001";ad=stage/"adapter";ad.mkdir(parents=True)
+            def put(p,x):p.write_text(json.dumps(x),encoding="utf-8")
+            put(root/"train.json",train)
+            config=dict(base=["fixture"],data_sha256={"train":hashlib.sha256((root/"train.json").read_bytes()).hexdigest()})
+            put(root/"manifest.json",config)
+            w=ad/"adapter_model.safetensors";w.write_bytes(b"synthetic")
+            put(ad/"adapter_config.json",dict(base_model_name_or_path="fixture",peft_type="LORA",r=8,target_modules=["q_proj","v_proj"]))
+            order=list(range(len(train)));random.Random(42).shuffle(order)
+            put(stage/"steps.json",[dict(key=train[order[0]]["key"],chosen_tokens=3,rejected_tokens=4,loss=.5)])
+            record=dict(status="trained_not_evaluated",promotion="not_approved",steps=1,latest_stage=stage.name,
+                chosen_tokens=3,rejected_tokens=4,weight_sha256=hashlib.sha256(w.read_bytes()).hexdigest())
+            put(stage/"metrics.json",record);put(root/"metrics.json",record)
+            self.assertEqual(checked_training(root,config,train)[1]["steps"],1)
+            w.write_bytes(b"tampered")
+            with self.assertRaises(ValueError):checked_training(root,config,train)
