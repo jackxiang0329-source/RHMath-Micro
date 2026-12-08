@@ -1,0 +1,27 @@
+name: Frozen external math proof benchmark audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['rhmath_micro/external_proof_audit.py','tests/test_external_proof_audit.py','.github/workflows/external-proof-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s tests -p 'test_external_proof_audit.py' -v
+      - name: Download frozen public data (not executed)
+        run: curl -fsSL --max-time 60 --max-filesize 2000000 https://raw.githubusercontent.com/OpenBMB/MA-ProofBench/31bab4c78fd1b0c464e767d62e9202163d1e9029/benchmark/ma_proofbench.jsonl -o "$RUNNER_TEMP/ma-proofbench.jsonl"
+      - run: python -m rhmath_micro.external_proof_audit --input "$RUNNER_TEMP/ma-proofbench.jsonl" --out artifacts/external-proof-audit.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: external-proof-audit-${{ github.sha }}
+          path: artifacts/external-proof-audit.json
+          if-no-files-found: error
+          retention-days: 14
