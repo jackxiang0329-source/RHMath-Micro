@@ -1,0 +1,38 @@
+{
+  "name": "RHMath-Micro-OpenR1-pilot",
+  "status": "experimental_no_accuracy_gain",
+  "base": "openbmb/MiniCPM5-1B",
+  "base_revision": "2a83ad0b2f304bdb1402b5433bd3e113df249d8a",
+  "training_commit": "28bd91e5a09f7bfee4f7745560691c77c69ae928",
+  "run_id": 48029034030,
+  "artifact_id": 16153419218,
+  "artifact_name": "openr1-long-28bd91e5a09f7bfee4f7745560691c77c69ae928",
+  "artifact_sha256": "f9103e739cd027fbd6011174934008f9047410e6a0a23daa2e920a925a1bb2e7",
+  "weight_sha256": "97c58f82c0ddbc649f8d6158b5e67a18fe6f476e07134b9c7dd923be81dffb32",
+  "source": {
+    "dataset": "open-r1/OpenR1-Math-220k",
+    "revision": "e4e141ec9dea9f8326f4d347be56105859b2bd68",
+    "license": "Apache-2.0",
+    "config": "default",
+    "split": "train",
+    "examined": 4000,
+    "eligible": 1226
+  },
+  "training": {
+    "steps": 16,
+    "target_tokens": 20701,
+    "seconds": 224.010950936,
+    "peak_rss_kib": 7442308
+  },
+  "evaluation": {
+    "total": 4,
+    "before": 2,
+    "after": 2,
+    "truncated_before": 1,
+    "truncated_after": 1,
+    "generation_seconds_before": 305.294293641,
+    "generation_seconds_after": 317.321662892,
+    "reload_first_matches": true
+  },
+  "scope": "上游完整与Math Verify标签、精确末尾答案初筛，非逐步认证；实际16条，2304上下文、2048生成，非64K实测。无准确率增益，不作为默认。归档有限保留。"
+}
