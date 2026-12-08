@@ -20,7 +20,7 @@ def route(question):
     if r:return "bayes_posterior_moments",dict(values=j(r[1]),priors=j(r[2]),likelihoods=j(r[3]))
     r=m(r"求转移矩阵\s*"+J+r",\s*初始分布\s*"+J+r"\s*到状态\s*(\d)\s*的各状态及加权首次到达期望时间\(状态从0编号\)")
     if r:return "markov_initial_hitting",dict(matrix=j(r[1]),initial=j(r[2]),target=int(r[3]))
-    r=m(r"求三角形 x>=0,y>=0,x/a+y/b<=1 上多项式的二重积分,\s*a="+R+r",\s*b="+R+r",\s*单项式\[i,j,c\]="+J)
+    r=m(r"求三角形 x>=0,y>=0,x/a\+y/b<=1 上多项式的二重积分,\s*a="+R+r",\s*b="+R+r",\s*单项式\[i,j,c\]="+J)
     if r:return "triangle_integral",dict(a=r[1],b=r[2],terms=j(r[3]))
     raise ValueError("unsupported proof or composite question")
 
