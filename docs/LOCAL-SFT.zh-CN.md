@@ -6,3 +6,6 @@ python -m rhmath_micro.local_sft build --manifest ~/.rhmath-micro/approved.json 
 python -m rhmath_micro.local_sft train --corpus ~/.rhmath-micro/private-train.jsonl --sha256 <导出摘要> --out ~/.rhmath-micro/private-adapter --steps 128
 ```
 需要本地缓存固定Qwen权重及现有CPU依赖。不得将私有模型和语料上传公开仓库。后续优先建立独立私有评测清单并在相同题上对照基础模型，未评测不宣称能力提升。
+
+## 有界训练会话与阶段热启动
+最新训练命令、内存/磁盘门槛、阶段目录与父权重清单见 [本地持续训练规范](LOCAL-TRAINING.zh-CN.md)。原输出路径下改为 stage-NNNN/adapter 与阶段 metrics.json，顶层 metrics.json 记录最后已保存阶段。默认30分钟软限时，资源不足保留已有阶段；不保证一步内部不超限。私有权重尚无独立能力验证，热启动不是完整恢复。

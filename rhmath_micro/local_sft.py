@@ -1,5 +1,7 @@
 """经明确逐题审阅的自有数学题解：固定Git快照导出及离线LoRA，不上传数据。"""
-import argparse,hashlib,json,re,unicodedata
+import argparse,hashlib,json,re,unicodedata,time,shutil
+from .resource_preflight import snapshot,assess,GIB
+from .local_training_guard import stop_reason
 from pathlib import Path
 from .knowledge_index import git,local_dir,DENY
 from .reasoning_curriculum import generate
@@ -71,12 +73,20 @@ def build(entries,output,excluded_questions=()):
     with out.open("xb") as f:f.write(raw)
     return dict(records=len(result),sha256=sha(raw),scope="private human-reviewed pairs; exact dedup only, no automatic proof certification")
 
-def train(corpus,expected_sha,output,steps):
+def train(corpus,expected_sha,output,steps,max_seconds=1800,parent_adapter=None,parent_manifest=None):
     import torch
     from transformers import AutoTokenizer,AutoModelForCausalLM
-    from peft import LoraConfig,get_peft_model
+    from peft import LoraConfig,get_peft_model,PeftModel
     path=private_path(corpus);out=private_path(output)
-    if out.exists() or not 1<=steps<=512 or path.stat().st_size>50_000_000:raise ValueError("training budget")
+    if out.exists() or not 1<=steps<=512 or not 60<=max_seconds<=3600 or path.stat().st_size>50_000_000:raise ValueError("training budget")
+    if bool(parent_adapter)!=bool(parent_manifest):raise ValueError("parent adapter and manifest required together")
+    parent=None;parent_meta=None
+    if parent_adapter:
+        from .long_reasoning import adapter_info
+        parent,parent_meta=adapter_info(private_path(parent_adapter),private_path(parent_manifest),"qwen")
+    out.parent.mkdir(parents=True,exist_ok=True)
+    if not assess(*snapshot(),7,3)["allowed"] or shutil.disk_usage(out.parent).free<5*GIB:raise RuntimeError("local preflight rejected")
+    session_start=time.monotonic()
     raw=path.read_bytes()
     if sha(raw)!=expected_sha:raise ValueError("corpus digest mismatch")
     rows=[json.loads(line) for line in raw.decode().splitlines() if line.strip()]
@@ -88,9 +98,9 @@ def train(corpus,expected_sha,output,steps):
     tok=AutoTokenizer.from_pretrained(name,**kw)
     base=AutoModelForCausalLM.from_pretrained(name,torch_dtype=torch.float32,low_cpu_mem_usage=True,**kw)
     if base.config.model_type!=arch:raise ValueError("architecture")
-    model=get_peft_model(base,LoraConfig(task_type="CAUSAL_LM",r=8,lora_alpha=16,lora_dropout=0,target_modules=["q_proj","v_proj"]))
+    model=PeftModel.from_pretrained(base,parent,is_trainable=True,local_files_only=True) if parent else get_peft_model(base,LoraConfig(task_type="CAUSAL_LM",r=8,lora_alpha=16,lora_dropout=0,target_modules=["q_proj","v_proj"]))
     params=[v for v in model.parameters() if v.requires_grad];opt=torch.optim.AdamW(params,lr=2e-4);model.train();losses=[]
-    import random,time
+    import random
     rng=random.Random(42);rng.shuffle(rows);start=time.monotonic()
     accepted=[]
     for r in rows:
@@ -98,14 +108,50 @@ def train(corpus,expected_sha,output,steps):
         prefix=tok.encode(prompt,add_special_tokens=False);target=tok.encode(r["solution"],add_special_tokens=False)+[tok.eos_token_id]
         if len(prefix)+len(target)<=1024:accepted.append((prefix,target))
     if not accepted:raise ValueError("no samples fit context, no truncation")
-    for i in range(steps):
-        prefix,target=accepted[i%len(accepted)]
-        ids=torch.tensor([prefix+target]);labels=torch.tensor([[-100]*len(prefix)+target])
-        opt.zero_grad(set_to_none=True);loss=model(input_ids=ids,labels=labels,use_cache=False).loss
-        if not torch.isfinite(loss):raise RuntimeError("nonfinite loss")
-        loss.backward();torch.nn.utils.clip_grad_norm_(params,1.0);opt.step();losses.append(float(loss.detach()))
-    out.mkdir(parents=True,exist_ok=False);model.save_pretrained(out/"adapter",safe_serialization=True)
-    report=dict(records=len(rows),fit_context=len(accepted),steps=steps,seconds=time.monotonic()-start,losses=losses,corpus_sha256=expected_sha,adapter_sha256=sha((out/"adapter/adapter_model.safetensors").read_bytes()),scope="private local SFT, no heldout accuracy measured")
+    out.mkdir(parents=True,exist_ok=False)
+    target_tokens=0;last_saved=0;reason=None
+    def save_stage():
+        nonlocal last_saved
+        stage=out/("stage-%04d"%len(losses));temp=out/(".stage-%04d.tmp"%len(losses))
+        temp.mkdir()
+        model.save_pretrained(temp/"adapter",safe_serialization=True)
+        digest=sha((temp/"adapter/adapter_model.safetensors").read_bytes())
+        record=dict(status="trained_not_evaluated",base=name,base_revision=rev,steps=len(losses),
+                    target_tokens=target_tokens,seconds=time.monotonic()-start,weight_sha256=digest,
+                    corpus_sha256=expected_sha,parent_weight_sha256=parent_meta["weight_sha256"] if parent_meta else None,
+                    scope="local warm start only; optimizer/data cursor not restored; no heldout accuracy")
+        (temp/"metrics.json").write_text(json.dumps(record,ensure_ascii=False,indent=2),encoding="utf-8")
+        temp.rename(stage);last_saved=len(losses)
+        return record
+    def guard():
+        try:
+            _,available=snapshot()
+            return stop_reason(time.monotonic()-session_start,max_seconds,available,shutil.disk_usage(out).free)
+        except (OSError,ValueError,KeyError):
+            return "resource_snapshot_failed"
+    latest=None
+    try:
+        for i in range(steps):
+            reason=guard()
+            if reason:break
+            prefix,target=accepted[i%len(accepted)]
+            ids=torch.tensor([prefix+target]);labels=torch.tensor([[-100]*len(prefix)+target])
+            opt.zero_grad(set_to_none=True);loss=model(input_ids=ids,labels=labels,use_cache=False).loss
+            if not torch.isfinite(loss):raise RuntimeError("nonfinite loss")
+            loss.backward();torch.nn.utils.clip_grad_norm_(params,1.0,error_if_nonfinite=True);opt.step();losses.append(float(loss.detach()));target_tokens+=len(target)
+            reason=guard()
+            if reason:break
+            if (i+1)%8==0:latest=save_stage()
+    except KeyboardInterrupt:
+        # 中断可能发生于 optimizer.step 中间，不保存潜在部分更新，只保留此前完整阶段。
+        reason="interrupted"
+    if losses and last_saved!=len(losses) and reason not in ("interrupted","low_memory","low_disk","resource_snapshot_failed"):
+        latest=save_stage()
+    report=dict(status="completed_session" if not reason else "stopped",stop_reason=reason or "step_budget",
+                records=len(rows),fit_context=len(accepted),steps=len(losses),saved_steps=last_saved,
+                target_tokens=target_tokens,seconds=time.monotonic()-start,losses=losses,corpus_sha256=expected_sha,
+                adapter_sha256=latest["weight_sha256"] if latest else None,latest_stage=("stage-%04d"%last_saved) if last_saved else None,
+                scope="private local SFT, no heldout accuracy measured; step-boundary soft resource checks")
     (out/"metrics.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     # 终端只报告统计，不打印任何私有题目、答案或推导。
     return {k:v for k,v in report.items() if k!="losses"}
@@ -113,8 +159,8 @@ def train(corpus,expected_sha,output,steps):
 def main():
     p=argparse.ArgumentParser();sub=p.add_subparsers(dest="cmd",required=True)
     b=sub.add_parser("build");b.add_argument("--manifest",required=True);b.add_argument("--out",required=True)
-    t=sub.add_parser("train");t.add_argument("--corpus",required=True);t.add_argument("--sha256",required=True);t.add_argument("--out",required=True);t.add_argument("--steps",type=int,default=128)
+    t=sub.add_parser("train");t.add_argument("--corpus",required=True);t.add_argument("--sha256",required=True);t.add_argument("--out",required=True);t.add_argument("--steps",type=int,default=128);t.add_argument("--max-seconds",type=int,default=1800);t.add_argument("--parent-adapter");t.add_argument("--parent-manifest")
     a=p.parse_args()
-    result=build(json.loads(private_path(a.manifest).read_text(encoding="utf-8")),a.out) if a.cmd=="build" else train(a.corpus,a.sha256,a.out,a.steps)
+    result=build(json.loads(private_path(a.manifest).read_text(encoding="utf-8")),a.out) if a.cmd=="build" else train(a.corpus,a.sha256,a.out,a.steps,a.max_seconds,a.parent_adapter,a.parent_manifest)
     print(json.dumps(result,ensure_ascii=False))
 if __name__=="__main__":main()

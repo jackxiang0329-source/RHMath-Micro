@@ -147,3 +147,7 @@ FP32/BF16独立重载37题均13通过、37内核状态一致；生成68.03→44.
 
 ## 单机16GB分级模型路线（用户确认）
 Lite 0.6B–1B 当前主线，Core 1.5B–2B 中长期主力候选，Advanced 3B–4B/Pro 7B–8B 条件性探索、量化部署。优先模型本体数学知识内化、过程推理与长证明；不默认增购硬件或算力。Windows/Linux 无依赖内存预检：`python -m rhmath_micro.resource_preflight --planned-gib 7 --reserve-gib 3`。预检不代表真实训练成功，详细预算、训练方法和 DeepSeek 对照见 [统一规范](docs/SINGLE-PC-16GB.zh-CN.md)。
+
+
+## GitHub / Windows 双轨训练
+[本地持续训练与硬件保护](docs/LOCAL-TRAINING.zh-CN.md)：本地私有SFT新增阶段权重保存、资源软停止及显式父权重热启动；未实现精确断点恢复、自动温度保护或Windows真机验证。GitHub继续合规有界实验，模型效果按独立评测决定。

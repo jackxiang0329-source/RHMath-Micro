@@ -53,3 +53,6 @@ Windows 使用 GlobalMemoryStatusEx，Linux 读取 /proc/meminfo 的 MemAvailabl
 [MiniCPM5-1B 长推导实验](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48029034030)：16 次 CPU LoRA 更新、20701 监督 token、224.01 秒，Linux 峰值 RSS 7442308 KiB（约 7.10 GiB），开发题正确 2/4→2/4，截断 1/4→1/4。说明训练链路可运行，不说明数学能力已提高，也不等于 Windows 实测。
 [第二阶段长推导](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48033786843) 与 [强教师蒸馏](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48033079365) 保留，不因路线调整重启；核对真实训练权重、前后成绩、失败原因。新增代码对应的 [基础CI](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48033786614) 已成功，但此处记录的是此前提交，不代表本文件及新预检代码已测试。
 下一轮优先审计已完成训练；修复退化和截断；确认 Lite 本机实测；然后按资源门槛逐个引入 Core 候选。GitHub Actions 只用于符合平台规则的有界项目 CI、复现及小型实验，不当作无限免费训练集群；禁止未经授权购算力、收费 API 或大规模自动下载。
+
+## 双轨持续训练补充
+[本地持续训练、硬件保护和时长估算](LOCAL-TRAINING.zh-CN.md) 是本机训练执行补充规范。默认30分钟、2线程、按真实吞吐估时，优先保留已验证权重与独立评测。
