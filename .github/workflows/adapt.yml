@@ -1,6 +1,10 @@
 name: CPU LoRA adaptation
 on:
   workflow_dispatch:
+  # 仅工作流文件本身变动时触发一次有上限的实验；普通源码提交不下载底座。
+  push:
+    branches: [main]
+    paths: ['.github/workflows/adapt.yml']
 permissions:
   contents: read
 concurrency:
