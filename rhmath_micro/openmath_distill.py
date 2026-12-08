@@ -47,7 +47,7 @@ def blocked_keys(folder):
     return keys
 def prompt(tok,q):
     return tok.apply_chat_template([{"role":"user","content":q+"\nGive a concise mathematical derivation. End with the exact integer or fraction in a boxed expression or on a line starting Answer:."}],tokenize=False,add_generation_prompt=True,enable_thinking=False)
-def evaluate(model,tok,rows,max_new=768,max_seconds=120):
+def evaluate(model,tok,rows,max_new=768,max_seconds=120,retain_response=False):
     import torch
     model.eval();out=[]
     for r in rows:
@@ -59,6 +59,7 @@ def evaluate(model,tok,rows,max_new=768,max_seconds=120):
         gen=seq[0,ids.shape[1]:];eos=model.generation_config.eos_token_id;eos=[eos] if isinstance(eos,int) else (eos or [])
         cut=not len(gen) or int(gen[-1]) not in eos;raw=tok.decode(gen,skip_special_tokens=True)
         row=dict(key=r["key"],response_sha256=digest(raw.encode()),tokens=len(gen),seconds=time.monotonic()-t,**eval_score(raw,r["answer"],cut))
+        if retain_response:row["response"]=raw
         out.append(row);print(json.dumps(row),flush=True)
     return dict(total=len(out),correct=sum(r["relaxed"] for r in out),strict=sum(r["strict"] for r in out),truncated=sum(r["truncated"] for r in out),tokens=sum(r["tokens"] for r in out),seconds=sum(r["seconds"] for r in out),rows=out)
 def main():
