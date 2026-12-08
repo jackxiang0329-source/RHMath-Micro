@@ -1,0 +1,26 @@
+name: Verified curriculum export
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/curriculum.yml','rhmath_micro/curriculum*.py','rhmath_micro/exact_solver.py','rhmath_micro/export_curriculum.py','tests/test_exact_solver.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s tests -p 'test_exact_solver.py' -v
+      - run: python -m rhmath_micro.export_curriculum --part train --per-topic 100 --out artifacts/curriculum/train.jsonl
+      - run: python -m rhmath_micro.export_curriculum --part dev --per-topic 50 --out artifacts/curriculum/dev.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: curriculum-${{ github.sha }}
+          path: artifacts/curriculum/
+          if-no-files-found: error
+          retention-days: 14
