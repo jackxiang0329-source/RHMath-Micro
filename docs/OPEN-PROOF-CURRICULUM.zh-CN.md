@@ -1,0 +1,3 @@
+# 开放证明语料与模型本体训练
+Herald（ICLR 2025，Gao 等，[论文](https://openreview.net/forum?id=Se6MgCtRhz)）从 Mathlib 构造自然语言及形式化证明对；[数据卡](https://huggingface.co/datasets/FrenzyMath/Herald_proofs/tree/2d31b459df74d730bff85682de237d894b4eecfa) 标注 Apache-2.0，44,553行、57.9MB、Lean 4.11.0。固定 revision 2d31b459df74d730bff85682de237d894b4eecfa；只读训练 split。此次真实下载任务按批128行审计字段、定理与证明开头一致、显式占位词、文本长度、自然题面及形式陈述哈希重复、首个相关 import 代理学科，输出各领域最多24条元数据候选，不复制原文。不执行数据内代码、不自动训练、不将形式化成立等同自然语言推导正确。须对候选与 Lean 4.11.0 对齐复验，抽查翻译前提和推理，排除外部评测近似重复，才可准入。
+另登记 [LeanDojo Benchmark 4](https://leandojo.org/leandojo)（定理及策略学习）和 [NuminaMath-LEAN](https://huggingface.co/datasets/project-numina/NuminaMath-LEAN)（竞赛证明，Apache-2.0），未实际下载或训练。按来源版权及版本、训练/评测隔离、形式与自然语义对齐逐项审查。用户自有数学仓库采用授权本地训练路径，私有内容和权重不得出现在公开 CI；本轮尚未实际使用私有资料训练。
