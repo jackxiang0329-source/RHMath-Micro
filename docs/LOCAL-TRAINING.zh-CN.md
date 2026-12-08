@@ -83,3 +83,16 @@ Windows真实安装/运行、温度自动保护、精确恢复、独立权重择
 
 ### CPU断点续训实验入口（未纳入GUI默认）
 在相同Python/torch/PEFT版本及硬件设置下，公开Qwen CPU FP32原创LoRA命令追加 `--local-guard --checkpoint-state --steps 8 --session-steps 4`，先做四步。第二次保持底座、训练种子、总步数、上下文、学习率、线程、评测预算不变，去掉 `--session-steps 4` 并指定 `--resume-stage <第一次输出>/stage-0004`、不同输出目录；初始基线与优化器/RNG从阶段恢复。仅安全保存后的完整阶段可恢复，旧普通adapter不兼容；勿从第三方未知归档加载。显式同计划恢复不是新计划父权重晋级，全部更新完成后才评测。当前仅CPU公开课程，Windows真机及实际训练等价性待验收。
+
+### 大规模公开语料训练入口
+安装 datasets==4.4.1 后，在非Git输出目录运行（先准备官方冻结排除目录；可另提供独立评测题的规范化SHA256，每行一个）：
+
+```bash
+python -m rhmath_micro.public_corpus --blocked <冻结排除目录> --out <新语料目录> --cap 100000 --openmath-scan 1000000 --r1-scan 93733
+````
+使用语料目录manifest.json实际sha256，以下为CPU分段实验，先验证资源与短会话再扩大计划；需手动授权模型下载。默认语料筛选不等于训练完10万条；R1长度超预算的完整轨迹不会强制截断。
+
+```bash
+python -m rhmath_micro.cloud_train --source public --corpus <语料目录> --corpus-sha256 <实际SHA256> --base math --device cpu --cpu-dtype bfloat16 --precision lora --local-guard --checkpoint-state --public-train-only --steps 4096 --session-steps 32 --context 1024 --minutes 30 --allow-download --out <新训练目录>
+````
+恢复保持同计划、语料SHA、offset、模型、dtype、上下文、学习率、线程和 --public-train-only，追加 --resume-stage <已保存阶段>、使用新输出目录。阶段metrics及训练metrics区分计划游标和已保存游标。训练模式不声称能力增益；去掉 --public-train-only 可执行公开配对开发验收，但不能将仅训练阶段冒充已验收父权重。GPU可用时使用 --device cuda --precision qlora，暂不支持此路线精确GPU优化器恢复，禁止默默回退CPU。当前分段语料实验及Windows真机均待真实验证。

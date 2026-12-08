@@ -1,0 +1,51 @@
+name: Public corpus cumulative mathematical training
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/public-corpus.yml']
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      TOKENIZERS_PARALLELISM: 'false'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install "torch==2.9.1+cpu" -r requirements-local.txt datasets==4.4.1
+      - run: python -m pip check
+      - run: python -m unittest discover -s tests -p 'test_public_corpus.py' -v
+      - name: Fetch frozen benchmark exclusions
+        run: |
+          mkdir "$RUNNER_TEMP/exclude"
+          for subject in Abstract_algebra Calculus_-_multivariable Complex_analysis Differential_equations Linear_algebra Probability; do
+            curl -fsSL --retry 2 --max-time 60 --max-filesize 3000000 "https://huggingface.co/datasets/UGMathBench/ugmathbench/resolve/1c727eb25bc700cd1395db88ef0684fb801b54aa/data/$subject.json" -o "$RUNNER_TEMP/exclude/$subject.json"
+          done
+      - name: Build bounded pilot corpus from public data
+        run: |
+          mkdir -p artifacts
+          python -m rhmath_micro.public_corpus --out "$RUNNER_TEMP/corpus" --blocked "$RUNNER_TEMP/exclude" --cap 2000 --openmath-scan 20000 --r1-scan 0
+          cp "$RUNNER_TEMP/corpus/manifest.json" artifacts/corpus-manifest.json
+      - name: Real cumulative LoRA updates on public examples
+        run: |
+          HASH=$(python -c "import json; print(json.load(open('artifacts/corpus-manifest.json'))['sha256'])")
+          python -m rhmath_micro.cloud_train --source public --corpus "$RUNNER_TEMP/corpus" --corpus-sha256 "$HASH" --base math --device cpu --cpu-dtype bfloat16 --precision lora --local-guard --checkpoint-state --public-train-only --steps 64 --session-steps 16 --context 1024 --minutes 30 --allow-download --out artifacts/first
+          python -c "import json; m=json.load(open('artifacts/first/metrics.json')); assert m['session_updates']>0 and m['saved_steps']>0 and m['promotion']=='not_approved'; print(m['saved_steps'],m['target_tokens'],m['next_offset'])"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: public-corpus-pilot-${{ github.sha }}
+          path: artifacts/
+          if-no-files-found: ignore
+          retention-days: 14
