@@ -62,10 +62,15 @@ def zero(v):
     return all(s.cancel(t)==0 for t in v) if isinstance(v,s.MatrixBase) else s.cancel(v)==0
 
 def latex(v):return s.latex(v)
+def canonical(v):
+    if isinstance(v,s.MatrixBase):return 'Matrix('+str(v.tolist())+')'
+    if isinstance(v,s.Tuple):
+        return '('+', '.join(canonical(x) for x in v)+(',' if len(v)==1 else '')+')'
+    return str(v)
 def result(op,answer,checks,explanation):
     if not checks or not all(v is True or v==True for v in checks.values()):raise ArithmeticError("independent condition failed")
     return dict(status="verified",source="symbolic_tool",operation=op,answer_latex=latex(answer),
-        answer=str(answer),checks={k:bool(v) for k,v in checks.items()},explanation=explanation)
+        answer=canonical(answer),checks={k:bool(v) for k,v in checks.items()},explanation=explanation)
 
 def solve(op,p):
     if not isinstance(p,dict):raise ValueError("parameters must be object")
@@ -93,7 +98,7 @@ def solve(op,p):
     if op=="polynomial_derivative":
         f=polynomial(p["expr"]);n=p["order"]
         if type(n)is not int or not 1<=n<=8:raise ValueError("derivative order")
-        ans=s.diff(f,X,n)
+        ans=s.expand(s.diff(f,X,n))
         direct=sum(c*s.factorial(k[0])/s.factorial(k[0]-n)*X**(k[0]-n) for k,c in s.Poly(f,X).as_dict().items() if k[0]>=n)
         return result(op,ans,{"coefficient_derivative":zero(ans-direct)},"按幂函数求导公式逐项求高阶导数。")
     if op=="polynomial_division":
