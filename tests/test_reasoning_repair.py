@@ -1,0 +1,45 @@
+import unittest
+from fractions import Fraction
+
+from rhmath_micro.reasoning_repair import choose, only_errors, score_response
+from rhmath_micro.reasoning_repair_data import make, splits
+
+
+class ReasoningRepairTests(unittest.TestCase):
+    def test_selection_and_training_identity(self):
+        data = splits()
+        rows = sum(data.values(), [])
+        self.assertEqual(len({r.key for r in rows}), len(rows))
+        self.assertEqual(len({r.question for r in rows}), len(rows))
+        self.assertFalse({r.family for r in data["transfer"]}
+                         & {r.family for r in data["train"]+data["select"]})
+        self.assertEqual({r.level for r in data["transfer"]}, {"school", "university", "graduate"})
+
+    def test_only_observed_wrong_answers_are_corrections(self):
+        train = splits()["train"][:4]
+        outputs = [(True, "0"), (False, "0"), (True, "no final answer"),
+                   (True, train[3].answer)]
+        attempts = [dict(key=r.key, complete=eos,
+                         **score_response("Answer: "+text, eos, r.answer))
+                    for r, (eos, text) in zip(train, outputs)]
+        self.assertEqual(only_errors(train, attempts), train[:1])
+        attempts[0]["key"] = splits()["transfer"][0].key
+        with self.assertRaises(ValueError):
+            only_errors(train, attempts)
+
+    def test_order_prefers_math_and_stops_on_partial_reports(self):
+        rows = {"fast": dict(n=9, correct=1, incomplete=0, seconds=1),
+                "better": dict(n=9, correct=2, incomplete=1, seconds=100)}
+        self.assertEqual(choose(rows, 9), "better")
+        rows["fast"]["n"] = 8
+        with self.assertRaises(ValueError):
+            choose(rows, 9)
+
+    def test_closed_forms_against_enumeration(self):
+        for k in (2, 4, 5, 7, 9):
+            self.assertEqual(int(make("divisibility", k).answer),
+                             sum((i % 4 == 0) != (i % 6 == 0) for i in range(1, 12*k+6)))
+            cutoff = 100
+            p = sum(Fraction(1, (n+k)*(n+k+2)) for n in range(1, cutoff+1))
+            tail = (Fraction(1, cutoff+k+1)+Fraction(1, cutoff+k+2))/2
+            self.assertEqual(Fraction(make("series", k).answer), p+tail)
