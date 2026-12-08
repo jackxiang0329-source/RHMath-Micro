@@ -104,15 +104,21 @@ def main():
         prepare(a.prepare);return
     import tkinter as tk
     from tkinter import ttk,filedialog,messagebox
-    win=tk.Tk();win.title("RHMath-Micro | 便携数学训练工作站");win.geometry("980x800");win.minsize(800,680)
+    win=tk.Tk();win.title("RHMath-Micro | 便携数学训练工作站 V2.1")
+    sw,sh=win.winfo_screenwidth(),win.winfo_screenheight()
+    win.geometry(f"{min(980,max(320,sw-40))}x{min(620,max(240,sh-100))}")
+    win.minsize(min(520,max(320,sw-40)),min(320,max(240,sh-100)))
     root_var=tk.StringVar(value=str(default_root()));download=tk.BooleanVar(value=False)
     status=tk.StringVar(value="请选择存储目录。首次需联网准备公开语料和下载数学底座。")
     progress=tk.StringVar(value="已保存训练：未检查")
     data_status=tk.StringVar(value="数据中心：未扫描")
     teacher=tk.BooleanVar(value=False);private=tk.BooleanVar(value=False)
     state=dict(proc=None,lock=None,log=None,offset=0,stop=None,kind=None,root=None,logpath=None)
-    frame=ttk.Frame(win,padding=16);frame.pack(fill="both",expand=True)
-    ttk.Label(frame,text="RHMath-Micro",font=("Segoe UI",22,"bold")).pack(anchor="w")
+    frame=ttk.Frame(win,padding=10);frame.pack(fill="both",expand=True)
+    # 主操作栏先于所有日志和长说明分配空间，避免DPI缩放挤出按钮。
+    buttons=ttk.Frame(frame);buttons.pack(side="top",fill="x",pady=(0,6))
+    for column in range(3):buttons.columnconfigure(column,weight=1,uniform="actions")
+    ttk.Label(frame,text="RHMath-Micro",font=("Segoe UI",18,"bold")).pack(anchor="w")
     ttk.Label(frame,text="数学模型累计训练 · CPU 2线程 · 每次最多16步 / 30分钟软时限").pack(anchor="w",pady=(0,12))
     ttk.Label(frame,text="存储目录（可以是移动固态硬盘；模型缓存、语料、权重、日志均在此目录）").pack(anchor="w")
     rootrow=ttk.Frame(frame);rootrow.pack(fill="x",pady=(4,8))
@@ -131,8 +137,8 @@ def main():
     ttk.Label(frame,textvariable=progress,font=("Segoe UI",12,"bold")).pack(anchor="w",pady=(8,2))
     bar=ttk.Progressbar(frame,maximum=PLAN_STEPS,mode="determinate");bar.pack(fill="x")
     ttk.Label(frame,textvariable=status,wraplength=820).pack(anchor="w",pady=10)
-    logframe=ttk.Frame(frame);logframe.pack(fill="both",expand=True)
-    log=tk.Text(logframe,wrap="word",height=17);scroll=ttk.Scrollbar(logframe,command=log.yview);log.configure(yscrollcommand=scroll.set)
+    logframe=ttk.Frame(frame)
+    log=tk.Text(logframe,wrap="word",height=3,width=30);scroll=ttk.Scrollbar(logframe,command=log.yview);log.configure(yscrollcommand=scroll.set)
     scroll.pack(side="right",fill="y");log.pack(side="left",fill="both",expand=True)
     def append(s):
         log.insert("end",s);log.see("end")
@@ -217,15 +223,16 @@ def main():
                 status.set("会话完成；训练权重尚未独立验收。" if rc==0 else f"会话退出码 {rc}；请检查日志，保留原有已保存阶段。")
                 refresh()
         win.after(1000,poll)
-    buttons=ttk.Frame(frame);buttons.pack(fill="x",pady=10)
     def import_manifest():
         if state["proc"] is not None:return
         f=filedialog.askopenfilename(filetypes=[("审核JSON清单","*.json")])
         if f and messagebox.askyesno("私有资料","确认清单中的题解均已数学及权利审核？私有数据和权重不应上传。"):launch("private",f)
-    for title,fn in (("硬件预检",check),("下载 / 续扫全部",lambda:launch("scan")),("导入自有仓库清单",import_manifest),("冻结训练窗口",lambda:launch("freeze")),("开始 / 继续训练",lambda:launch("train")),("保存并停止",stop)):
-        ttk.Button(buttons,text=title,command=fn).pack(side="left",padx=(0,6))
-    ttk.Button(frame,text="快速试训：准备2000条公开语料（不扫描全部）",command=lambda:launch("prepare")).pack(anchor="w")
-    ttk.Label(frame,text="全部扫描不等于全部训练。冻结窗口不覆盖旧断点；完成计划后需独立评测。不要休眠或拔出移动硬盘。",wraplength=900).pack(anchor="w")
+    for i,(title,fn) in enumerate((("硬件预检",check),("下载 / 续扫全部",lambda:launch("scan")),("保存并停止",stop),("冻结训练窗口",lambda:launch("freeze")),("开始 / 继续训练",lambda:launch("train")),("导入自有仓库清单",import_manifest))):
+        ttk.Button(buttons,text=title,command=fn).grid(row=i//3,column=i%3,sticky="ew",padx=2,pady=2)
+    ttk.Button(frame,text="快速试训：准备2000条公开语料",command=lambda:launch("prepare")).pack(anchor="w")
+    ttk.Label(frame,text="冻结窗口不覆盖旧断点；训练后需独立评测。不要拔盘或休眠。",wraplength=500).pack(anchor="w")
+    # 日志最后布局：其高度随窗口缩小，不占据操作栏的空间。
+    logframe.pack(side="top",fill="both",expand=True)
     def close():
         if state["proc"] is not None:messagebox.showinfo("会话运行中","请先安全停止训练或等待语料准备结束。");return
         win.destroy()

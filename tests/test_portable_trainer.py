@@ -20,3 +20,11 @@ class PortableTrainerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             r=Path(d);(r/".git").mkdir()
             with self.assertRaises(ValueError):storage(r/"data")
+
+    def test_layout_priority(self):
+        from pathlib import Path
+        import rhmath_micro.portable_trainer as trainer
+        code=Path(trainer.__file__).read_text(encoding="utf-8")
+        self.assertLess(code.index('buttons.pack(side="top"'),code.index('rootrow=ttk.Frame'))
+        self.assertLess(code.index('grid(row=i//3,column=i%3'),code.index('logframe.pack(side="top"'))
+        self.assertIn('height=3,width=30',code)

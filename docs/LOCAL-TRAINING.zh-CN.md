@@ -102,3 +102,6 @@ python -m rhmath_micro.cloud_train --source public --corpus <语料目录> --cor
 
 ## 数学数据中心（全部公开分片）
 新版START-TRAINING.bat自动补充ijson等依赖；选择独立移动硬盘目录，勾选联网并点击下载/续扫全部。OpenMathInstruct-2扫描完整train而非重复1M/2M/5M子集；OpenR1扫描data与extended训练分片；Numina仅train；MetaMathQA和MathInstruct原始JSON逐条流式读取。首次登记固定提交、数据卡许可和分片大小，之后不随main变化。SQLite每128行事务同时提交去重记录和游标，断线后复用Hugging Face下载缓存，重新打开未完分片跳过已提交行；暂停在下载或批次边界，不保证瞬时停止。保留20GiB磁盘余量，全部原始数据可能很大。质量层reference_agreement仅表示参考终答一致；Numina/MetaMathQA/MathInstruct仅终答教师标签，需显式勾选进入训练窗口；MathInstruct只放行明确MATH训练CoT子集，其余筛除，原始文件仍缓存。非数值证明、超上下文轨迹、近似重复与数学错误不能由此自动全部解决。自有仓库选择已有逐题审核JSON清单（local_sft.build格式，固定Git提交、路径、JSON pointer、审核摘要、权利和数学审核）；只读本地Git，不自动下载整个账户，不上传私有题解；只有明确勾选才混入窗口，私有权重不得上传。冻结训练窗口最多20000条、按来源轮流抽取，计划256或1024步，每次16步同计划恢复，不覆盖旧public-corpus。全部扫描与窗口训练分离；跨窗口权重继承仍需独立评测，尚未实现全库无界自动续训。默认保守只训练参考终答一致资料；保留快速2000条试训入口。全部数据下载、Windows真机尚待验证。
+
+### V2.1 界面修复
+Windows真机已反馈V2启动成功，但底部按钮因窗口高度/显示缩放被裁切。V2.1将6个主要按钮固定在最上方两行三列，窗口按屏幕尺寸限制初始大小，日志区域最后布局且可压缩，不修改训练计划、语料、缓存及权重格式。已有安装可关闭客户端后仅替换 rhmath_micro/portable_trainer.py 并重新启动，无需重装依赖；同一数据目录继续使用。尚需用户真机确认修复。
