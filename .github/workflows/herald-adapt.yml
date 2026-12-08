@@ -1,0 +1,55 @@
+name: Verified formal mathematical proof LoRA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/herald-adapt.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Confirm pinned verified source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api repos/${{ github.repository }}/actions/artifacts/16148084703 --jq .digest)" = sha256:a416096659ad481b2e47806692652e4e995d90eb34b1163490e72716008f84ee
+          test "$(gh api repos/${{ github.repository }}/actions/runs/48019597385 --jq .conclusion)" = success
+      - uses: actions/download-artifact@v4
+        with:
+          name: herald-verified-5fa3137316c4c33f4322f86a871e2b929c939c4a
+          run-id: 48019597385
+          github-token: ${{ github.token }}
+          path: artifacts/verified-source
+      - run: python -m unittest discover -s tests -p 'test_herald*.py' -v
+      - name: Install pinned original Mathlib
+        run: |
+          curl -fsSL https://elan.lean-lang.org/elan-init.sh -o /tmp/elan-init.sh
+          sh /tmp/elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          git clone --depth 1 --branch v4.11.0 https://github.com/leanprover-community/mathlib4.git "$RUNNER_TEMP/mathlib11"
+          test "$(git -C "$RUNNER_TEMP/mathlib11" rev-parse HEAD)" = 20c73142afa995ac9c8fb80a9bb585a55ca38308
+      - name: Fetch original Mathlib cache
+        working-directory: ${{ runner.temp }}/mathlib11
+        run: lake exe cache get
+      - run: python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -r requirements-compare.txt
+      - run: python -m rhmath_micro.herald_adapt --artifact artifacts/verified-source --mathlib "$RUNNER_TEMP/mathlib11" --out artifacts/herald-adapt
+        env:
+          OMP_NUM_THREADS: '2'
+          HF_HUB_DISABLE_TELEMETRY: '1'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: herald-adapt-${{ github.sha }}
+          path: artifacts/herald-adapt/
+          if-no-files-found: error
+          retention-days: 14
