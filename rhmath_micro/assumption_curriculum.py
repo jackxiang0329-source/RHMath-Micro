@@ -47,14 +47,15 @@ def make(topic,k,positive):
             reason=f"0 与 {m} 代表同一剩余类，但拟定义的像分别为0与 {mult*m} mod {n}={value}。二者不同，映射不良定义。"
         if F(ref)!=value:raise ArithmeticError("quotient evidence")
     elif topic=="independence":
-        # 独立公平二进制变量；变更最后一个线性形式而保持两两独立。
-        q=f"随机变量 X,Y,Z 相互独立且均匀取 0,1。令 A={{X=0}}，B={{Y=0}}，C={{{'Z' if positive else '(X+Y) mod 2'}={k%2}}}。判断 A,B,C 是否相互独立，并求 P(A∩B∩C)。"
-        outcomes=[(x,y,z) for x in (0,1) for y in (0,1) for z in (0,1)]
-        pred=[(x==0,y==0,(z if positive else (x+y)%2)==k%2) for x,y,z in outcomes]
-        ref=F(sum(all(v) for v in pred),8);value=F(1,8) if positive else F(0 if k%2 else 1,4)
-        if any(sum(v[i] for v in pred)!=4 for i in range(3)) or any(sum(v[i] and v[j] for v in pred)!=2 for i,j in ((0,1),(0,2),(1,2))):raise ArithmeticError("pairwise")
-        if ref!=value or (ref==F(1,8))!=positive:raise ArithmeticError("mutual")
-        reason=("三个事件分别依赖独立变量，故相互独立，交集概率为1/8。" if positive else f"每个事件概率1/2，任意两事件交集概率1/4，但 A∩B 时 X+Y=0，故三者交集概率为 {value}，不等于1/8。两两独立不推出相互独立。")
+        # 任意模数的有限加法群，逐个枚举有限概率空间核对。
+        c=k%2
+        form="Z" if positive else f"(X+Y) mod {k}"
+        q=f"随机变量 X,Y,Z 相互独立且均匀取 0,…,{k-1}。令 A={{X=0}}，B={{Y=0}}，C={{{form}={c}}}。判断 A,B,C 是否相互独立，并求 P(A∩B∩C)。"
+        counts=Counter((x==0,y==0,(z if positive else (x+y)%k)==c) for x in range(k) for y in range(k) for z in range(k))
+        ref=F(counts[(True,True,True)],k**3);value=F(1,k**3) if positive else F(0 if c else 1,k*k)
+        if any(sum(n for v,n in counts.items() if v[i])!=k*k for i in range(3)) or any(sum(n for v,n in counts.items() if v[i] and v[j])!=k for i,j in ((0,1),(0,2),(1,2))):raise ArithmeticError("pairwise")
+        if ref!=value or (ref==F(1,k**3))!=positive:raise ArithmeticError("mutual")
+        reason=(f"三个事件分别依赖独立变量，各概率1/{k}，故相互独立，交集概率为 {value}。" if positive else f"每个事件概率1/{k}，任意两事件交集概率1/{k*k}，但 A∩B 时 X+Y=0，故三者交集概率为 {value}，不等于1/{k**3}。两两独立不推出相互独立。")
     elif topic=="spectral":
         lam=k;off=0 if positive else 1
         q=f"实矩阵 A=[[{lam},{off},0],[0,{lam},0],[0,0,{lam+1}]]。判断 A 是否在实数域可对角化，并求特征值 {lam} 的几何重数。"
@@ -63,13 +64,12 @@ def make(topic,k,positive):
         if F(ref)!=value or A.is_diagonalizable()!=positive:raise ArithmeticError("spectral")
         reason=f"特征值 {lam} 代数重数2，{lam+1} 代数重数1。rank(A-{lam}I)={3-value}，故前者几何重数 {value}。"+("特征空间维数之和3，可对角化。" if positive else "总维数2，不存在3个线性无关特征向量，故不可对角化。")
     else:
-        # P 是投影不一定是正交投影；证据取非对称部分的平方 Frobenius 范数。
-        off=0 if positive else k
-        q=f"在标准欧氏内积 R² 中，线性算子 P=[[1,{off}],[0,0]]。判断 P 是否为正交投影，并求 ||P-Pᵀ||_F²（Frobenius范数的平方）。"
-        P=s.Matrix([[1,off],[0,0]]);D=P-P.T
-        ref=sum(x*x for x in D);value=F(2*off*off)
-        if P*P!=P or (P==P.T)!=positive or F(ref)!=value:raise ArithmeticError("projection")
-        reason=f"P²=P，所以是投影。但正交投影还要求 P=Pᵀ。这里 ||P-Pᵀ||_F²=2·{off}²={value}，"+("满足自伴性，故为正交投影。" if positive else "不满足自伴性，故不是正交投影。")
+        # 同一像空间 span(1,k)，正交投影与斜投影只改变投影方向。
+        v=s.Matrix([1,k]);P=(v*v.T)/(1+k*k) if positive else s.Matrix([[1,0],[k,0]])
+        q=f"在标准欧氏内积 R² 中，线性算子 P={P.tolist()}。判断 P 是否为正交投影，并求 ||P-Pᵀ||_F²（Frobenius范数的平方）。"
+        D=P-P.T;ref=sum(x*x for x in D);value=F(0 if positive else 2*k*k)
+        if P*P!=P or (P==P.T)!=positive or P.rank()!=1 or P*v!=v or F(ref)!=value:raise ArithmeticError("projection")
+        reason=f"P²=P，像空间为 span(1,{k})，所以是投影。但正交投影还要求 P=Pᵀ。这里 ||P-Pᵀ||_F²={value}，"+("满足自伴性，故为正交投影。" if positive else "不满足自伴性，故不是正交投影。")
     ref=dict(holds=positive,evidence=str(value))
     return dict(topic=topic,pair_id=digest([topic,k]),key=digest([topic,k,positive]),parameter=k,question=q,reference=ref,
       target=reason+"\n结论："+json.dumps(ref,ensure_ascii=False,separators=(",",":")),scope="original paired theorem-assumption curriculum; exact evidence")
@@ -78,24 +78,32 @@ def generate(part,per_topic=8,seed=42):
     if part not in ("train","dev") or type(per_topic)is not int or not 1<=per_topic<=12:raise ValueError("partition")
     rng=random.Random(seed);out=[]
     for topic in TOPICS:
-        # Independence and projection/uniform variants may repeat text across k.
-        # Deduplicate questions globally and partition by actual pair identity.
-        if topic=="independence":
-            # A separate set of original parameters changes which bits define the events.
-            # This family has only two mathematical variants; reserve exclusively for dev.
-            if part=="train":continue
-            params=[14,15][:per_topic]
-        else:params=rng.sample(range(2,14) if part=="train" else range(20,40),per_topic)
-        if topic in ("projection","measure"):
-            # Projection positive example is independent of k. Change coordinates via
-            # additional parameter below? Instead include only one positive/negative pair
-            # in this family per split and keep repeated questions out of training.
-            if topic=="projection" and part=="dev":continue
-            if topic=="projection":params=params[:1]
+        params=rng.sample(range(2,14) if part=="train" else range(20,40),per_topic)
         for k in params:
             out.extend(make(topic,k,p) for p in (True,False))
     rng.shuffle(out)
     if len({r["question"] for r in out})!=len(out):raise ArithmeticError("duplicate question")
+    return out
+
+def transfer():
+    """三个未训练的无穷维/测度概率家族；作者给出可复核的解析参考，非机器形式证明。"""
+    out=[]
+    for topic,k in (("weak_l2",3),("compact_l2",5),("uniform_integrability",7)):
+        for positive in (True,False):
+            if topic=="weak_l2":
+                q="在实 Hilbert 空间 ℓ² 中，e_n 为标准正交基，n≥2。令 x_n="+("e_n" if positive else "e_1+e_n")+"。判断 x_n 是否弱收敛到0，并求 lim ⟨x_n,e_1⟩。"
+                v=F(0 if positive else 1)
+                reason="对任意 y∈ℓ²，y_n→0，故 ⟨e_n,y⟩→0。与 e_1 的内积为0。" if positive else "取测试向量 e_1，内积恒为1，因此不弱收敛到0。"
+            elif topic=="compact_l2":
+                q="在 ℓ² 上定义有界对角算子 T e_j="+("(1/j)e_j" if positive else "e_j")+"。P_k 为前 k 个坐标上的正交投影。判断 T 是否紧，并求 k=5 时算子范数 ||T(I-P_k)||。"
+                v=F(1,6) if positive else F(1)
+                reason="对角算子范数是对角元绝对值上确界，因此 ||T(I-P_k)||=1/(k+1)→0，T 是有限秩 TP_k 的范数极限，故紧。" if positive else "T 为恒等算子，标准基的像无范数收敛子列，所以不紧。I-P_k 是非零正交投影，范数1。"
+            else:
+                q="独立公平抛硬币，A_n 表示前 n 次全为正面。令 X_n="+("(2^n/n)·1_{A_n}" if positive else "2^n·1_{A_n}")+"，n≥1。判断序列 {X_n} 是否一致可积，并求 E|X_7|。"
+                v=F(1,7) if positive else F(1)
+                reason="P(A_n)=2^{-n}，所以 E|X_n|=1/n→0，即 L¹ 收敛至0；L¹ 收敛序列一致可积。" if positive else "对任意阈值 M，取 2^n>M，则 E[|X_n|1_{|X_n|>M}]=1，因此尾期望不能一致趋零，不一致可积。"
+            ref=dict(holds=positive,evidence=str(v))
+            out.append(dict(topic=topic,pair_id=digest([topic,k]),key=digest([topic,k,positive]),parameter=k,question=q,reference=ref,target=reason+"\n结论："+json.dumps(ref,ensure_ascii=False,separators=(",",":")),scope="authored analytic transfer reference; independent review pending"))
     return out
 
 def score(raw,reference,truncated=False):
@@ -121,9 +129,10 @@ def score(raw,reference,truncated=False):
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--out",required=True);a=p.parse_args()
-    sets={"train":generate("train",8,42),"dev":generate("dev",2,20261208)}
+    sets={"train":generate("train",8,42),"dev":generate("dev",2,20261208),"transfer":transfer()}
     for field in ("key","pair_id","question"):
-        if {r[field] for r in sets["train"]}&{r[field] for r in sets["dev"]}:raise ArithmeticError("split overlap "+field)
+        for left,right in (("train","dev"),("train","transfer"),("dev","transfer")):
+            if {r[field] for r in sets[left]}&{r[field] for r in sets[right]}:raise ArithmeticError("split overlap "+field)
     for rows in sets.values():
         if not all(score(r["target"],r["reference"])["all_correct"] for r in rows):raise ArithmeticError("target scoring")
     out=Path(a.out);out.mkdir(parents=True,exist_ok=True)

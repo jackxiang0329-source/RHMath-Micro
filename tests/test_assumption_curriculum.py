@@ -1,5 +1,5 @@
 import unittest
-from rhmath_micro.assumption_curriculum import make,generate,score,TOPICS
+from rhmath_micro.assumption_curriculum import make,generate,score,TOPICS,transfer
 class AssumptionTest(unittest.TestCase):
     def test_pairs(self):
         for t in TOPICS:
@@ -14,7 +14,10 @@ class AssumptionTest(unittest.TestCase):
         a=generate("train",8);b=generate("dev",2)
         for field in ("key","pair_id","question"):
             self.assertFalse({r[field] for r in a}&{r[field] for r in b})
-        self.assertEqual(len(a),66);self.assertEqual(len(b),20)
+        self.assertEqual(len(a),96);self.assertEqual(len(b),24)
+        c=transfer();self.assertEqual(len(c),6)
+        self.assertFalse({r['topic'] for r in a}&{r['topic'] for r in c})
+        self.assertTrue(all(score(r['target'],r['reference'])['all_correct'] for r in c))
     def test_scoring(self):
         ref={"holds":True,"evidence":"1/2"}
         self.assertTrue(score('结论：{"holds":true,"evidence":"2/4"}',ref)["all_correct"])
