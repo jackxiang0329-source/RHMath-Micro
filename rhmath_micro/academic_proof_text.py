@@ -1,7 +1,7 @@
 """受控中文证明和组合计算入口。完整匹配，拒绝遗漏前提或多重请求。"""
 import re,json,unicodedata
 from .academic_text import J,R
-from . import academic_polynomial_proof as proof,academic_composite as composite
+from . import academic_polynomial_proof as proof,academic_composite as composite,academic_general_proof as general
 
 E=r"([0-9xyzuvw+*/^() .\-]{1,240})"
 
@@ -27,6 +27,9 @@ def route(question):
 def answer(q):
     try:
         op,p=route(q)
+        if op=="quadratic_nonnegative":
+            try:return proof.solve(op,p)
+            except (ValueError,ArithmeticError):return general.solve("global_polynomial_nonnegative",p)
         return (proof if op in proof.FIELDS else composite).solve(op,p)
     except (ValueError,TypeError,ArithmeticError,SyntaxError,RecursionError):
         return dict(status="unverified",source=None)
