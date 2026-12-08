@@ -6,6 +6,7 @@ on:
     paths: ['.github/workflows/reasoning-repair.yml', 'rhmath_micro/reasoning_repair*.py', 'tests/test_reasoning_repair.py']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: reasoning-repair-${{ github.ref }}
   cancel-in-progress: true
@@ -30,7 +31,19 @@ jobs:
       - run: python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
       - run: python -m pip install "torch==2.9.1+cpu" -r requirements-local.txt
       - run: python -m pip check
-      - run: python -m rhmath_micro.reasoning_repair --out artifacts/reasoning-repair --minutes 30 --allow-download
+      - name: Recover the frozen screening run
+        if: github.event_name == 'pull_request'
+        uses: actions/download-artifact@v4
+        with:
+          name: reasoning-repair-76cf7f0a8aa8950cdf10b250bd07588ab28ab826
+          run-id: 48066966963
+          github-token: ${{ github.token }}
+          path: prior-screen
+      - name: Correction training with paired evaluation
+        run: |
+          args=()
+          if [ -d prior-screen ]; then args+=(--reuse-screen prior-screen); fi
+          python -m rhmath_micro.reasoning_repair --out artifacts/reasoning-repair --minutes 30 --allow-download "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

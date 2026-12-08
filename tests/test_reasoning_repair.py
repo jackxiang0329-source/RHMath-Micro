@@ -1,7 +1,9 @@
 import unittest
 from fractions import Fraction
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from rhmath_micro.reasoning_repair import choose, only_errors, score_response
+from rhmath_micro.reasoning_repair import choose, only_errors, score_response, verified_rows, write
 from rhmath_micro.reasoning_repair_data import make, splits
 
 
@@ -42,6 +44,20 @@ class ReasoningRepairTests(unittest.TestCase):
         row = dict(key="radical-2", complete=False,
                    **score_response("Answer: 4\nThe proof", False, "3"))
         self.assertEqual(only_errors([make("radical", 2)], [row]), [make("radical", 2)])
+
+    def test_reuse_verifies_scores_against_frozen_questions(self):
+        case = make("radical", 2)
+        row = dict(key=case.key, domain=case.level, family=case.family, complete=True,
+                   tokens=5, seconds=.1, response="Answer: 3",
+                   **score_response("Answer: 3", True, case.answer))
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(root/"attempt.json", [row])
+            self.assertEqual(verified_rows(root, "attempt", [case], [case.key]), [row])
+            row["response"] = "Answer: 2"
+            write(root/"attempt.json", [row])
+            with self.assertRaisesRegex(ValueError, "archive score mismatch"):
+                verified_rows(root, "attempt", [case], [case.key])
 
     def test_closed_forms_against_enumeration(self):
         for k in (2, 4, 5, 7, 9):

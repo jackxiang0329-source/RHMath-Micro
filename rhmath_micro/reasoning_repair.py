@@ -90,6 +90,29 @@ def choose(reports, expected):
                                          reports[name]["incomplete"], reports[name]["seconds"]))
 
 
+def verified_rows(folder, name, cases, expected=None):
+    """恢复公开归档的逐题记录，重新核对题目和答案评分。"""
+    rows = json.loads((folder/f"{name}.json").read_text(encoding="utf-8"))
+    refs = {case.key: case for case in cases}
+    keys = [r["key"] for r in rows]
+    if len(keys) != len(set(keys)) or not set(keys) <= refs.keys() or (
+        expected is not None and keys != expected
+    ):
+        raise ValueError(f"archive question mismatch: {name}")
+    for row in rows:
+        case = refs[row["key"]]
+        scores = score_response(row["response"], row["complete"], case.answer)
+        if any(scores[field] != row[field] for field in scores) or (
+            row["domain"], row["family"]
+        ) != (case.level, case.family):
+            raise ValueError(f"archive score mismatch: {name}/{case.key}")
+        if type(row["complete"]) is not bool or not 0 <= row["tokens"] <= MAX_NEW or (
+            not math.isfinite(row["seconds"]) or row["seconds"] < 0
+        ):
+            raise ValueError(f"archive measurement mismatch: {name}/{case.key}")
+    return rows
+
+
 class Experiment:
     def __init__(self, out, minutes, allow_download):
         self.out = out
@@ -231,33 +254,53 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--minutes", type=int, choices=range(10, 31), default=25)
     p.add_argument("--allow-download", action="store_true")
+    p.add_argument("--reuse-screen", type=Path, help="复用上次公开选模与训练题生成归档")
     a = p.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=False)
     groups = splits()
     manifest = {name: write(out/f"data-{name}.json", serialise(rows)) for name, rows in groups.items()}
-    write(out/"manifest.json", dict(data_sha256=manifest, models=BASES,
-                                   dtype="bfloat16", max_new=MAX_NEW, max_context=MAX_CONTEXT,
-                                   seed=42, threads=2, learning_rate=5e-5, minutes=a.minutes,
-                                   protocol="answer-first, then proof"))
+    settings = dict(data_sha256=manifest, models=BASES, dtype="bfloat16",
+                    max_new=MAX_NEW, max_context=MAX_CONTEXT, seed=42, threads=2,
+                    learning_rate=5e-5, protocol="answer-first, then proof")
+    write(out/"manifest.json", dict(**settings, minutes=a.minutes,
+                                   screening_reused=bool(a.reuse_screen)))
     exp = Experiment(out, a.minutes, a.allow_download)
     reports = {}
-    worker = multiprocessing.get_context("spawn")
-    for key in BASES:
-        exp.check()
-        process = worker.Process(target=screen_candidate,
-                                 args=(out, exp.deadline, a.allow_download, key))
-        process.start()
-        process.join(timeout=max(0, exp.deadline-time.monotonic()))
-        if process.is_alive():
-            process.terminate()
-            process.join()
-            raise RuntimeError(f"screening time budget: {key}")
-        if process.exitcode:
-            raise RuntimeError(f"screening failed: {key} ({process.exitcode})")
-        reports[key] = json.loads((out/f"screen-{key}.json").read_text(encoding="utf-8"))
-        write(out/"selection.json", reports)
-        print(json.dumps(dict(phase="selection", model=key, **reports[key])), flush=True)
+    if a.reuse_screen:
+        src = a.reuse_screen
+        archive = json.loads((src/"manifest.json").read_text(encoding="utf-8"))
+        if any(archive.get(k) != v for k, v in json.loads(json.dumps(settings)).items()):
+            raise ValueError("archive configuration mismatch")
+        for split_name, expected in manifest.items():
+            if digest((src/f"data-{split_name}.json").read_bytes()) != expected:
+                raise ValueError(f"archive data mismatch: {split_name}")
+        refs = [case.key for case in groups["select"]]
+        screening = json.loads((src/"selection.json").read_text(encoding="utf-8"))
+        for key in BASES:
+            rows = verified_rows(src, "select-"+key, groups["select"], refs)
+            reports[key] = screening[key]
+            if any(reports[key][field] != value for field, value in summarise(rows).items()):
+                raise ValueError(f"archive summary mismatch: {key}")
+            write(out/f"select-{key}.json", rows)
+    else:
+        worker = multiprocessing.get_context("spawn")
+        for key in BASES:
+            exp.check()
+            process = worker.Process(target=screen_candidate,
+                                     args=(out, exp.deadline, a.allow_download, key))
+            process.start()
+            process.join(timeout=max(0, exp.deadline-time.monotonic()))
+            if process.is_alive():
+                process.terminate()
+                process.join()
+                raise RuntimeError(f"screening time budget: {key}")
+            if process.exitcode:
+                raise RuntimeError(f"screening failed: {key} ({process.exitcode})")
+            reports[key] = json.loads((out/f"screen-{key}.json").read_text(encoding="utf-8"))
+            write(out/"selection.json", reports)
+            print(json.dumps(dict(phase="selection", model=key, **reports[key])), flush=True)
+    write(out/"selection.json", reports)
     winner = choose(reports, len(groups["select"]))
     report = dict(winner=winner, selection=reports, status="partial",
                   promotion="not_approved", scope="pure model; final answer score; proof review separate")
@@ -268,7 +311,13 @@ def main():
     model, tok, _ = exp.load(winner)
     training = list(groups["train"])
     random.Random(42).shuffle(training)
-    attempts = exp.evaluate(model, tok, training[:12], "mine")
+    if a.reuse_screen:
+        if json.loads((a.reuse_screen/"metrics.json").read_text(encoding="utf-8"))["winner"] != winner:
+            raise ValueError("archive winner mismatch")
+        attempts = verified_rows(a.reuse_screen, "mine", training, [case.key for case in training[:12]])
+        write(out/"mine.json", attempts)
+    else:
+        attempts = exp.evaluate(model, tok, training[:12], "mine")
     errors = only_errors(training, attempts)
     report.update(mined=summarise(attempts), confirmed_errors=[row.key for row in errors])
     if not errors:
