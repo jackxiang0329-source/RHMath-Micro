@@ -41,7 +41,7 @@ OpenR1第二阶段扫描4000、候选1226；截断1→1，生成393.74→373.33�
 
 ## 4. 最新运行状态
 
-截至本次文档整理查询：[Linux基础CI](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48043690642)和[Windows专项CI](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48043690574)均成功；[保守微调真实实验](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48043690560)仍运行中，尚无新权重结果。Windows真机和Kaggle/Colab GPU均未完成验证。文档整理不重启或取消训练。
+截至本次文档整理查询：[Linux基础CI](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48043690642)和[Windows专项CI](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48043690574)均成功；[保守微调真实实验](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48043690560)已失败，训练尚未启动。作业先安装 PyTorch 2.9.1+cpu，但 `sympy==1.13.1` 与该 PyTorch 的依赖冲突，后续安装将其替换成 PyPI 的 PyTorch 2.6.0，模型加载报 `float8_e8m0fnu` 缺失。上轮无可比较的数学成绩或新权重。Windows真机和Kaggle/Colab GPU均未完成验证。文档整理不重启或取消训练。
 
 ## 5. 历史原始报告索引
 
