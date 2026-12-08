@@ -28,3 +28,17 @@ class PortableTrainerTest(unittest.TestCase):
         self.assertLess(code.index('buttons.pack(side="top"'),code.index('rootrow=ttk.Frame'))
         self.assertLess(code.index('grid(row=i//3,column=i%3'),code.index('logframe.pack(side="top"'))
         self.assertIn('height=3,width=30',code)
+
+    def test_separate_memory_budgets(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from rhmath_micro.portable_trainer import preflight
+        from rhmath_micro.resource_preflight import GIB
+        with patch("rhmath_micro.portable_trainer.snapshot",return_value=(16*GIB,int(9.5*GIB))),patch("rhmath_micro.portable_trainer.shutil.disk_usage",return_value=SimpleNamespace(free=100*GIB)):
+            self.assertTrue(preflight("fixture","scan")["allowed"])
+            self.assertTrue(preflight("fixture","train")["allowed"])
+        with patch("rhmath_micro.portable_trainer.snapshot",return_value=(16*GIB,6*GIB)),patch("rhmath_micro.portable_trainer.shutil.disk_usage",return_value=SimpleNamespace(free=100*GIB)):
+            self.assertTrue(preflight("fixture","scan")["allowed"])
+            with self.assertRaises(RuntimeError):preflight("fixture","train")
+        with patch("rhmath_micro.portable_trainer.snapshot",return_value=(16*GIB,4*GIB)):
+            with self.assertRaises(RuntimeError):preflight("fixture","scan")

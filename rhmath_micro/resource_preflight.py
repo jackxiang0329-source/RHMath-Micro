@@ -53,6 +53,13 @@ def assess(total, available, planned_gib=7, reserve_gib=3):
                 allowed=available >= planned+reserve,
                 scope="point-in-time host physical memory preflight; not a measured model peak or runtime enforcement")
 
+# 两种任务分别估算：数据采用小批量串行处理；数学BF16 LoRA的Linux实测峰值约5.26GiB。
+# 预算不是Windows实测峰值，运行时仍保留3GiB安全余量。
+def portable_budget(kind):
+    if kind=="train":return 6,3
+    if kind in ("scan","prepare","freeze","private"):return 2,3
+    raise ValueError("unknown portable task")
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--planned-gib", type=float, default=7)

@@ -1,7 +1,7 @@
 """便携数学训练管理器：固定公开课程分段训练，显式下载，保存同计划断点。"""
 import argparse,json,os,shutil,subprocess,sys,time,tempfile
 from pathlib import Path
-from .resource_preflight import GIB,snapshot,assess
+from .resource_preflight import GIB,snapshot,assess,portable_budget
 
 PLAN_STEPS=256
 SESSION_STEPS=16
@@ -31,9 +31,10 @@ def child_env(root):
         HF_DATASETS_CACHE=str(cache/"huggingface"/"datasets"),TORCH_HOME=str(cache/"torch"),
         XDG_CACHE_HOME=str(cache),TEMP=str(tmp),TMP=str(tmp),TMPDIR=str(tmp))
 
-def preflight(root):
-    info=assess(*snapshot(),7,3)
-    if not info["allowed"]:raise RuntimeError("当前可用物理内存不足10GiB，请关闭其他软件")
+def preflight(root,kind="train"):
+    planned,reserve=portable_budget(kind)
+    info=assess(*snapshot(),planned,reserve)
+    if not info["allowed"]:raise RuntimeError(f"当前可用内存 {info['available_bytes']/GIB:.2f} GiB；{'训练' if kind=='train' else '数据处理'}需 {planned+reserve} GiB（含{reserve} GiB安全余量）")
     if shutil.disk_usage(root).free<20*GIB:raise RuntimeError("训练存储盘至少需要20GiB空余（初始保守预算）")
     return info
 
@@ -104,7 +105,7 @@ def main():
         prepare(a.prepare);return
     import tkinter as tk
     from tkinter import ttk,filedialog,messagebox
-    win=tk.Tk();win.title("RHMath-Micro | 便携数学训练工作站 V2.1")
+    win=tk.Tk();win.title("RHMath-Micro | 便携数学训练工作站 V2.2")
     sw,sh=win.winfo_screenwidth(),win.winfo_screenheight()
     win.geometry(f"{min(980,max(320,sw-40))}x{min(620,max(240,sh-100))}")
     win.minsize(min(520,max(320,sw-40)),min(320,max(240,sh-100)))
@@ -166,7 +167,7 @@ def main():
     def launch(kind,manifest=None):
         if state["proc"] is not None:return
         try:
-            r=root();info=preflight(r)
+            r=root();info=preflight(r,kind)
             tag=str(time.time_ns());out=r/"runs"/("run-"+tag);stop=r/"runs"/("stop-"+tag+".flag")
             if kind in ("scan","freeze","private"):
                 if kind=="scan" and not download.get():raise ValueError("扫描公开数据需要允许联网")
@@ -200,8 +201,9 @@ def main():
             status.set("启动失败："+str(exc))
     def check():
         try:
-            r=root();info=preflight(r)
-            status.set(f"预检通过：可用内存 {info['available_bytes']/GIB:.2f} GiB，剩余磁盘 {shutil.disk_usage(r).free/GIB:.1f} GiB。Windows温度请手动查看。");refresh()
+            r=root();info=preflight(r,"scan")
+            train_ok=assess(info["total_bytes"],info["available_bytes"],*portable_budget("train"))["allowed"]
+            status.set(f"数据预检通过：可用内存 {info['available_bytes']/GIB:.2f} GiB，训练{'预检通过' if train_ok else '暂未达到9 GiB门槛'}，剩余磁盘 {shutil.disk_usage(r).free/GIB:.1f} GiB。Windows温度请手动查看。");refresh()
         except Exception as exc:status.set(str(exc))
     def stop():
         if state["proc"] is not None:

@@ -111,6 +111,12 @@ def main():
         supported=(a.source=="original" and a.base=="qwen" and a.cpu_dtype=="float32") or (a.source=="public" and a.base in ("qwen","math"))
         if a.device!="cpu" or not supported or a.precision!="lora" or not a.local_guard or a.parent_adapter:p.error("checkpoint requires guarded supported CPU LoRA without parent")
     if a.session_steps is not None and not 1<=a.session_steps<=a.steps:p.error("session steps")
+    portable_math=(a.device=="cpu" and a.source=="public" and a.base=="math" and a.cpu_dtype=="bfloat16" and a.precision=="lora" and a.local_guard and a.checkpoint_state and a.context==1024 and a.threads==2)
+    # 训练进程在导入框架前核对完整预算，避免重复计入已加载的Python/torch。
+    if portable_math:
+        from .resource_preflight import assess,snapshot,portable_budget,GIB
+        memory=assess(*snapshot(),*portable_budget("train"))
+        if not memory["allowed"]:raise RuntimeError(f"CPU memory preflight: available {memory['available_bytes']/GIB:.2f} GiB, need 9 GiB")
     import torch
     from transformers import AutoTokenizer,AutoModelForCausalLM,BitsAndBytesConfig
     from peft import LoraConfig,get_peft_model,PeftModel,prepare_model_for_kbit_training
@@ -128,7 +134,7 @@ def main():
     if a.local_guard and (device!="cpu" or (a.base!="qwen" and not (a.source=="public" and a.base=="math")) or a.precision!="lora"):
         raise ValueError("guarded local pilot only supports Qwen CPU LoRA")
     if a.stop_file and not a.local_guard:raise ValueError("stop file requires local guard")
-    if device=="cpu":
+    if device=="cpu" and not portable_math:
         from .resource_preflight import assess,snapshot
         if not assess(*snapshot(),7,3)["allowed"]:raise RuntimeError("CPU memory preflight")
     if a.context+a.eval_tokens>CONTEXT[a.base]:raise ValueError("context budget")

@@ -6,7 +6,7 @@ from contextlib import closing
 from .openmath_distill import blocked_keys,qkey
 from .math_backbone_probe import terminal,RATIONAL,TEXFRAC
 from .public_corpus import SOURCES,admit
-from .resource_preflight import GIB
+from .resource_preflight import GIB,snapshot,assess,portable_budget
 
 # 新来源首次联网固定完整提交SHA，后续不跟随main漂移。
 CATALOG={
@@ -155,6 +155,10 @@ def store_batch(db,kind,path,cursor,rows,blocked):
         db.execute("UPDATE shards SET cursor=? WHERE kind=? AND path=?",(cursor+len(rows),kind,path))
     return cursor+len(rows)
 
+def data_guard(root):
+    if snapshot()[1]<3*GIB:raise RuntimeError("可用物理内存低于3GiB，已保留已提交批次")
+    if shutil.disk_usage(root).free<20*GIB:raise RuntimeError("磁盘剩余不足20GiB，已保留已提交批次")
+
 def process_shard(db,kind,path,rows,blocked,stop,root):
     cursor,done=db.execute("SELECT cursor,done FROM shards WHERE kind=? AND path=?",(kind,path)).fetchone()
     if done:return True
@@ -162,11 +166,13 @@ def process_shard(db,kind,path,rows,blocked,stop,root):
     try:
         sentinel=object()
         for i in range(cursor):
-            if i%BATCH==0 and stop and stop.exists():return False
+            if i%BATCH==0:
+                if stop and stop.exists():return False
+                data_guard(root)
             if next(iterator,sentinel) is sentinel:raise ValueError("shard shorter than cursor")
         while True:
             if stop and stop.exists():return False
-            if shutil.disk_usage(root).free<20*GIB:raise RuntimeError("磁盘剩余不足20GiB，已保留已提交批次")
+            data_guard(root)
             batch=list(itertools.islice(iterator,BATCH))
             if not batch:break
             cursor=store_batch(db,kind,path,cursor,batch,blocked)
@@ -178,6 +184,7 @@ def process_shard(db,kind,path,rows,blocked,stop,root):
         if close:close()
 
 def scan(root,stop):
+    if not assess(*snapshot(),*portable_budget("scan"))["allowed"]:raise RuntimeError("数据处理需要5GiB可用物理内存（含3GiB余量）")
     from huggingface_hub import HfApi,hf_hub_download
     import pyarrow as pa
     pa.set_cpu_count(1);pa.set_io_thread_count(1)
@@ -199,6 +206,7 @@ def scan(root,stop):
                 pending=True
                 if stop and stop.exists():return
                 path,size=r
+                data_guard(root)
                 if shutil.disk_usage(root).free<size+20*GIB:raise RuntimeError("磁盘不足以容纳下一分片，已保留断点")
                 print(json.dumps(dict(status="download",source=kind,shard=path,bytes=size),ensure_ascii=False),flush=True)
                 local=hf_hub_download(m["dataset"],repo_type="dataset",revision=m["revision"],filename=path)
