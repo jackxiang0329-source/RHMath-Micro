@@ -15,7 +15,7 @@ def training_goals():
     rows=[]
     def add(family,goal):
         rows.append(dict(id=f"T{len(rows)+1:03d}",family=family,goal=goal))
-    for k in (2,4,8):
+    for k in (4,8,11):
         add("linear",f"(a b : Int) (h : a ≤ b) : {k}*a+1 ≤ {k}*b+1")
         add("linear",f"(a b : Nat) (h : a+{k}=b+{k}) : a=b")
         add("witness",f"(a b : Int) : ∃ k : Int, {k}*a+{k}*b = {k}*k")
@@ -33,7 +33,8 @@ def training_goals():
     add("order","(a b c : Int) (h1 : a ≤ b) (h2 : b ≤ c) : a+1 ≤ c+1")
     add("order","(a b c : Nat) (h1 : a ≤ b) (h2 : b ≤ c) : a ≤ c")
     assert len({x["goal"] for x in rows})==len(rows)
-    assert not ({x["goal"] for x in rows}&{v[1] for v in TASKS.values()})
+    overlap={x["goal"] for x in rows}&{v[1] for v in TASKS.values()}
+    if overlap: raise ValueError(f"train/dev exact overlap: {sorted(overlap)}")
     return rows
 
 def verify_all(rows,lean="lean"):
