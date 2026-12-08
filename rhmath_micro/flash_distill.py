@@ -9,6 +9,7 @@ import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from .compare import BASES
 from .local_training_guard import runtime_reason
 from .math_backbone_probe import terminal
 from .openmath_distill import blocked_keys, evaluate, prompt, qkey
@@ -21,8 +22,10 @@ from .training_gain import assess_gain
 DATASET = "gwejgteheg/bigmath-reasoning-traces"
 DATASET_REVISION = "fb6831524a320f5cf438d522b6a4a9fad3698d8c"
 DATASET_SHA256 = "70cc0c5f7786ce531e344246ef7b164da22f2a5e4202ed6b88dcf0e7a06925c7"
-STUDENT = "Qwen/Qwen3.5-0.8B"
-STUDENT_REVISION = "2fc06364715b967f1860aea9cf38778875588b17"
+STUDENTS = {
+    "qwen35": ("Qwen/Qwen3.5-0.8B", "2fc06364715b967f1860aea9cf38778875588b17", "qwen3_5"),
+    "minicpm": BASES["minicpm"],
+}
 CONTEXT = 768
 EVAL_TOKENS = 384
 EVAL_SECONDS = 55
@@ -117,6 +120,7 @@ def main():
     p.add_argument("--blocked", type=Path, help="官方 UGMathBench 冻结排除数据")
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--steps", type=int, choices=(32,64,96), default=64)
+    p.add_argument("--student", choices=STUDENTS, default="minicpm")
     p.add_argument("--audit-only", action="store_true")
     p.add_argument("--allow-download", action="store_true")
     args = p.parse_args()
@@ -133,11 +137,12 @@ def main():
         blocked |= blocked_keys(args.blocked)
     rows, rejected = select((json.loads(line) for line in raw.splitlines() if line.strip()), blocked)
     args.out.mkdir(parents=True, exist_ok=False)
+    student, revision, architecture = STUDENTS[args.student]
     report = dict(status="audited", dataset=DATASET, dataset_revision=DATASET_REVISION,
                   dataset_sha256=DATASET_SHA256, dataset_license="MIT", parent_license="Apache-2.0",
-                  teacher="DeepSeek V4.1 Flash (published September 2026 outputs; API alias deepseek-flash)",
+                  teacher="DeepSeek V4.1 Flash (generated September 2026; API alias deepseek-flash)",
                   teacher_snapshot="upstream dataset attribution, no independently attested checkpoint SHA",
-                  student=STUDENT, student_revision=STUDENT_REVISION, admitted=len(rows),
+                  student=student, student_revision=revision, admitted=len(rows),
                   rejections=dict(rejected), topics=dict(Counter(r["topic"] for r in rows)),
                   blocked=len(blocked), promotion="not_approved",
                   scope="complete published final derivation, exact rational answer agreement; proof not certified")
@@ -148,8 +153,9 @@ def main():
 
     import torch
     from peft import LoraConfig, get_peft_model
-    from transformers import AutoModelForImageTextToText, AutoTokenizer
+    from transformers import AutoModelForCausalLM, AutoModelForImageTextToText, AutoTokenizer
     torch.set_num_threads(2)
+    torch.set_num_interop_threads(1)
     torch.manual_seed(42)
     deadline = time.monotonic()+30*60
     if not assess(*snapshot(), planned_gib=7)["allowed"]:
@@ -161,11 +167,11 @@ def main():
             raise RuntimeError(reason or "session time budget")
 
     check()
-    kw = dict(revision=STUDENT_REVISION, trust_remote_code=False, local_files_only=not args.allow_download)
-    tok = AutoTokenizer.from_pretrained(STUDENT, **kw)
-    base = AutoModelForImageTextToText.from_pretrained(STUDENT, dtype=torch.bfloat16,
-                                                       low_cpu_mem_usage=True, **kw)
-    if base.config.model_type != "qwen3_5" or tok.eos_token_id is None:
+    kw = dict(revision=revision, trust_remote_code=False, local_files_only=not args.allow_download)
+    tok = AutoTokenizer.from_pretrained(student, **kw)
+    loader = AutoModelForImageTextToText if args.student == "qwen35" else AutoModelForCausalLM
+    base = loader.from_pretrained(student, dtype=torch.bfloat16, low_cpu_mem_usage=True, **kw)
+    if base.config.model_type != architecture or tok.eos_token_id is None:
         raise ValueError("unexpected student architecture or tokenizer")
     for name in ("temperature","top_p","top_k"):
         setattr(base.generation_config, name, None)
@@ -188,6 +194,7 @@ def main():
         check()
         if deadline-time.monotonic() <= 2*len(tests)*EVAL_SECONDS+30:
             break
+        started = time.monotonic()
         ids = torch.tensor([prefix+target])
         labels = torch.tensor([[-100]*len(prefix)+target])
         opt.zero_grad(set_to_none=True)
@@ -197,9 +204,9 @@ def main():
         loss.backward()
         torch.nn.utils.clip_grad_norm_(params, 1.0, error_if_nonfinite=True)
         opt.step()
-        logs.append(dict(key=row["key"], target_tokens=len(target), loss=float(loss.detach())))
-        if len(logs)%8==0:
-            print(json.dumps(dict(phase="train", step=len(logs), **logs[-1])), flush=True)
+        logs.append(dict(key=row["key"], target_tokens=len(target), loss=float(loss.detach()),
+                         seconds=time.monotonic()-started))
+        print(json.dumps(dict(phase="train", step=len(logs), **logs[-1])), flush=True)
     if not logs:
         raise RuntimeError("no training updates within bounded session")
     adapter = args.out/"adapter"
