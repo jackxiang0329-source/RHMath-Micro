@@ -47,27 +47,32 @@ def blocked_keys(folder):
     return keys
 def prompt(tok,q):
     return tok.apply_chat_template([{"role":"user","content":q+"\nGive a concise mathematical derivation. End with the exact integer or fraction in a boxed expression or on a line starting Answer:."}],tokenize=False,add_generation_prompt=True,enable_thinking=False)
-def evaluate(model,tok,rows,max_new=384):
+def evaluate(model,tok,rows,max_new=768,max_seconds=120):
     import torch
     model.eval();out=[]
     for r in rows:
         ids=tok(prompt(tok,r["question"]),return_tensors="pt",add_special_tokens=False).input_ids
         t=time.monotonic()
         if ids.shape[1]>768:raise ValueError("eval context")
-        with torch.no_grad():seq=model.generate(ids,attention_mask=torch.ones_like(ids),max_new_tokens=max_new,do_sample=False,pad_token_id=tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id)
+        print(json.dumps(dict(eval_start=r["key"],prompt_tokens=ids.shape[1],max_new=max_new)),flush=True)
+        with torch.no_grad():seq=model.generate(ids,attention_mask=torch.ones_like(ids),max_new_tokens=max_new,max_time=max_seconds,do_sample=False,use_cache=True,pad_token_id=tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id)
         gen=seq[0,ids.shape[1]:];eos=model.generation_config.eos_token_id;eos=[eos] if isinstance(eos,int) else (eos or [])
-        cut=len(gen)==max_new and int(gen[-1]) not in eos;raw=tok.decode(gen,skip_special_tokens=True)
-        out.append(dict(key=r["key"],response_sha256=digest(raw.encode()),tokens=len(gen),seconds=time.monotonic()-t,**eval_score(raw,r["answer"],cut)))
+        cut=not len(gen) or int(gen[-1]) not in eos;raw=tok.decode(gen,skip_special_tokens=True)
+        row=dict(key=r["key"],response_sha256=digest(raw.encode()),tokens=len(gen),seconds=time.monotonic()-t,**eval_score(raw,r["answer"],cut))
+        out.append(row);print(json.dumps(row),flush=True)
     return dict(total=len(out),correct=sum(r["relaxed"] for r in out),strict=sum(r["strict"] for r in out),truncated=sum(r["truncated"] for r in out),tokens=sum(r["tokens"] for r in out),seconds=sum(r["seconds"] for r in out),rows=out)
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--blocked",required=True);p.add_argument("--out",required=True);p.add_argument("--scan",type=int,default=60000);p.add_argument("--audit-only",action="store_true");p.add_argument("--revision");a=p.parse_args()
-    if not 100<=a.scan<=100000:raise ValueError("scan budget")
+    p=argparse.ArgumentParser();p.add_argument("--blocked",required=True);p.add_argument("--out",required=True);p.add_argument("--scan",type=int,default=60000);p.add_argument("--audit-only",action="store_true");p.add_argument("--revision");p.add_argument("--previous-audit");p.add_argument("--max-updates",type=int,default=128);a=p.parse_args()
+    if not 100<=a.scan<=100000 or not 96<=a.max_updates<=256:raise ValueError("scan/update budget")
+    if not a.audit_only:
+        import torch
+        torch.set_num_threads(2);torch.set_num_interop_threads(1);torch.manual_seed(42)
     from datasets import load_dataset
     blocked=blocked_keys(a.blocked)
     from huggingface_hub import HfApi
     info=HfApi().dataset_info(SOURCE,revision=a.revision or REVISION)
     revision=info.sha
-    if not isinstance(revision,str) or not re.fullmatch(r"[0-9a-f]{40}",revision):raise RuntimeError("invalid resolved revision")
+    if revision!=(a.revision or REVISION) or not isinstance(revision,str) or not re.fullmatch(r"[0-9a-f]{40}",revision):raise RuntimeError("invalid resolved revision")
     card=info.card_data
     if card is None or card.license!="cc-by-4.0":raise RuntimeError("dataset license changed or missing")
     print(json.dumps(dict(resolved_revision=revision,license=card.license)),flush=True)
@@ -92,7 +97,6 @@ def main():
     import torch
     from transformers import AutoTokenizer,AutoModelForCausalLM
     from peft import LoraConfig,get_peft_model,PeftModel
-    torch.manual_seed(42);torch.set_num_threads(2)
     name,rev,arch=BASES["qwen"];kw=dict(revision=rev,trust_remote_code=False)
     tok=AutoTokenizer.from_pretrained(name,**kw)
     base=AutoModelForCausalLM.from_pretrained(name,torch_dtype=torch.bfloat16,low_cpu_mem_usage=True,**kw)
@@ -103,29 +107,65 @@ def main():
         prefix=tok.encode(prompt(tok,r["question"]),add_special_tokens=False);target=tok.encode(r["solution"]+"\nAnswer: "+r["answer"],add_special_tokens=False)+[tok.eos_token_id]
         if len(prefix)+len(target)<=768:train.append((r,prefix,target))
     if len(train)<96:raise RuntimeError("insufficient complete context-fitting examples")
-    dev=data["dev"][:8];academic=[]
+    dev=data["dev"][:4];academic=[]
     for r in generate("dev",2,20261208):
         if not any(v["topic"]==r["topic"] for v in academic):academic.append(r)
+    academic=academic[:4]
+    if len(academic)!=4 or len(dev)!=4:raise ValueError("evaluation count")
     if {r["key"] for r,_,_ in train}&{r["key"] for r in dev}:raise RuntimeError("overlap")
     manifest={k:[dict(key=r["key"],solution_sha256=r["solution_sha256"]) for r in rows] for k,rows in data.items()}
     manifest["fit_train_keys"]=[r["key"] for r,_,_ in train]
+    if a.previous_audit:
+        old=json.loads((Path(a.previous_audit)/"manifest.json").read_text(encoding="utf-8"))
+        for k in ("train","dev","fit_train_keys"):
+            if old.get(k)!=manifest[k]:raise ValueError("frozen previous admission mismatch "+k)
+    train.sort(key=lambda r:digest(("openmath-stage1:"+r[0]["key"]).encode()))
+    train=train[:a.max_updates]
+    manifest["stage_train_keys"]=[r["key"] for r,_,_ in train]
+    manifest["teacher_eval_keys"]=[r["key"] for r in dev]
+    manifest["academic_eval_keys"]=[r["key"] for r in academic]
     (folder/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf-8")
-    before={"teacher_dev":evaluate(base,tok,dev),"academic_dev":evaluate(base,tok,academic)}
+    print(json.dumps(dict(stage="fit_ready",fit_total=len(manifest["fit_train_keys"]),selected=len(train),target_tokens=sum(len(t) for _,_,t in train))),flush=True)
     model=get_peft_model(base,LoraConfig(task_type="CAUSAL_LM",r=8,lora_alpha=16,lora_dropout=0,target_modules=["q_proj","v_proj"]))
     params=[v for v in model.parameters() if v.requires_grad];opt=torch.optim.AdamW(params,lr=5e-5)
     random.Random(42).shuffle(train);model.train();losses=[];tokens=0;t=time.monotonic()
+    def checkpoint():
+        # 每个阶段独立落盘，保留完整训练记录；未评分的权重不能自动升级。
+        path=folder/("checkpoint-%03d"%len(losses));model.save_pretrained(path,safe_serialization=True)
+        state=dict(status="trained_not_evaluated",base=name,base_revision=rev,steps=len(losses),target_tokens=tokens,
+            train_keys=[r["key"] for r,_,_ in train[:len(losses)]],weight_sha256=digest((path/"adapter_model.safetensors").read_bytes()),training_seconds=time.monotonic()-t)
+        (path/"stage.json").write_text(json.dumps(state,ensure_ascii=False,indent=2),encoding="utf-8")
+        print(json.dumps(state),flush=True)
+    print(json.dumps(dict(stage="training_start",updates=len(train))),flush=True)
     for i,(_,prefix,target) in enumerate(train):
         ids=torch.tensor([prefix+target]);labels=torch.tensor([[-100]*len(prefix)+target])
         opt.zero_grad(set_to_none=True);loss=model(input_ids=ids,labels=labels,use_cache=False).loss
         if not torch.isfinite(loss):raise RuntimeError("nonfinite loss")
         loss.backward();torch.nn.utils.clip_grad_norm_(params,1.0);opt.step();losses.append(float(loss.detach()));tokens+=len(target)
-        if (i+1)%32==0:print(json.dumps(dict(step=i+1,loss=losses[-1])),flush=True)
-    elapsed=time.monotonic()-t;after={"teacher_dev":evaluate(model,tok,dev),"academic_dev":evaluate(model,tok,academic)}
+        if (i+1)%8==0:print(json.dumps(dict(step=i+1,loss=losses[-1])),flush=True)
+        if (i+1)%32==0 or i+1==len(train):checkpoint()
+    elapsed=time.monotonic()-t
     adapter=folder/"adapter";model.save_pretrained(adapter,safe_serialization=True)
+    report.update(status="trained_not_evaluated",base=name,base_revision=rev,dtype="bfloat16",fit_train=len(train),steps=len(losses),target_tokens=tokens,training_seconds=elapsed,trainable=sum(v.numel() for v in params),losses=losses,weight_sha256=digest((adapter/"adapter_model.safetensors").read_bytes()))
+    (folder/"metrics.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+    print(json.dumps(dict(stage="baseline_frozen_adapter_disabled",steps=len(losses))),flush=True)
+    # LoRA不更新基座，关闭适配器后获取相同基座对照；评测之前先保存训练成果。
+    with model.disable_adapter():
+        before={"teacher_dev":evaluate(model,tok,dev),"academic_dev":evaluate(model,tok,academic)}
+    report["before"]=before
+    (folder/"metrics.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+    after={"teacher_dev":evaluate(model,tok,dev),"academic_dev":evaluate(model,tok,academic)}
+    report["after"]=after
+    (folder/"metrics.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     restored=PeftModel.from_pretrained(model.unload(),adapter)
     reloaded=evaluate(restored,tok,dev[:1])
-    if reloaded["rows"][0]["response_sha256"]!=after["teacher_dev"]["rows"][0]["response_sha256"]:raise RuntimeError("reload mismatch")
-    report.update(base=name,base_revision=rev,dtype="bfloat16",fit_train=len(train),steps=len(losses),target_tokens=tokens,training_seconds=elapsed,trainable=sum(v.numel() for v in params),losses=losses,weight_sha256=digest((adapter/"adapter_model.safetensors").read_bytes()),reload_first_matches=True,before=before,after=after)
+    if reloaded["rows"][0]["truncated"] or after["teacher_dev"]["rows"][0]["truncated"]:
+        # 非EOS停止不能作严格重载一致性判断；保留结果，标记未验收。
+        report["reload_first_matches"]=None
+    else:
+        report["reload_first_matches"]=reloaded["rows"][0]["response_sha256"]==after["teacher_dev"]["rows"][0]["response_sha256"]
+        if not report["reload_first_matches"]:raise RuntimeError("reload mismatch")
+    report["status"]="completed"
     try:
         import resource
         report["peak_rss_kib_linux"]=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss

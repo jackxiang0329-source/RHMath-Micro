@@ -6,12 +6,15 @@ on:
     paths: ['.github/workflows/openmath-distill.yml','rhmath_micro/openmath_distill.py','tests/test_openmath_distill.py']
 permissions:
   contents: read
+  actions: read
 jobs:
   train:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -26,9 +29,21 @@ jobs:
           python -m rhmath_micro.ugmath_scalar_eval --data "$RUNNER_TEMP/exclude" --audit-only --out "$RUNNER_TEMP/exclusion-audit.json"
       - run: python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
       - run: python -m pip install -r requirements-compare.txt datasets==4.4.1
-      - run: python -m rhmath_micro.openmath_distill --blocked "$RUNNER_TEMP/exclude" --out artifacts/openmath
+      - name: Check prior audit archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api repos/${{ github.repository }}/actions/artifacts/16154877413 --jq .digest)" = sha256:b1c1b1a7ea0b7cf58f467ee7f8f47081989e18cb5e9994fd61e2207dbcf3801f
+      - uses: actions/download-artifact@v4
+        with:
+          name: openmath-distill-d491d38436a191f8d2ea16d404417c18d00175e4
+          run-id: 48023764913
+          github-token: ${{ github.token }}
+          path: prior-audit
+      - run: python -m rhmath_micro.openmath_distill --previous-audit prior-audit --max-updates 128 --blocked "$RUNNER_TEMP/exclude" --out artifacts/openmath
         env:
           OMP_NUM_THREADS: '2'
+          MKL_NUM_THREADS: '2'
+          TOKENIZERS_PARALLELISM: 'false'
           HF_HUB_DISABLE_TELEMETRY: '1'
       - uses: actions/upload-artifact@v4
         if: always()
