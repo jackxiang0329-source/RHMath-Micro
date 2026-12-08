@@ -1,0 +1,26 @@
+name: Text routing and distillation intake
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/routing-intake.yml','rhmath_micro/routing.py','rhmath_micro/router_eval.py','rhmath_micro/teacher_intake.py','tests/test_routing.py','tests/test_teacher_intake.py']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s tests -p 'test_routing.py' -v
+      - run: python -m unittest discover -s tests -p 'test_teacher_intake.py' -v
+      - run: python -m rhmath_micro.router_eval --out artifacts/router.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: routing-${{ github.sha }}
+          path: artifacts/router.json
+          if-no-files-found: error
+          retention-days: 14
