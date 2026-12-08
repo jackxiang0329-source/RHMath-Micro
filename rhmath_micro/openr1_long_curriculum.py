@@ -73,7 +73,8 @@ def select(rows,tok,blocked,cap=12):
     return groups,dict(examined=n,eligible=sum(counts.values()),bucket_counts={p+":"+b:v for (p,b),v in counts.items()},source_counts=dict(sources),rejected=dict(rejected))
 def prompt(tok,q):
     return tok.apply_chat_template([{"role":"user","content":q+"\nSolve independently. Show the complete mathematical derivation and finish with Answer: followed by an exact integer or fraction."}],tokenize=False,add_generation_prompt=True,enable_thinking=False)
-def choose_fit(groups,tok):
+def choose_fit(groups,tok,per_bucket=8,dev_per_bucket=2):
+    if not 8<=per_bucket<=16 or not 2<=dev_per_bucket<=4:raise ValueError('selection budget')
     train=[]
     # 首批只实际训练短与1K～2K轨迹，长于2K的仅审计，不进行截断。
     for b in ("256-1023","1024-2047"):
@@ -82,38 +83,48 @@ def choose_fit(groups,tok):
         for r in candidates:
             ids=tok.encode(prompt(tok,r["question"]),add_special_tokens=False)
             if len(ids)+len(r["target"])<=2304:selected.append((r,ids))
-            if len(selected)==8:break
+            if len(selected)==per_bucket:break
         train.extend(selected)
     dev=[]
     for b in ("256-1023","1024-2047"):
         valid=[r for r in groups.get(("dev",b),[]) if len(tok.encode(prompt(tok,r["question"]),add_special_tokens=False))<=768]
-        dev.extend(valid[:2])
+        dev.extend(valid[:dev_per_bucket])
     counts=Counter(r["bucket"] for r,_ in train)
-    eligible=len(train)==16 and len(counts)==2 and len(dev)==4 and len({r["bucket"] for r in dev})==2
+    eligible=len(counts)==2 and all(v==per_bucket for v in counts.values()) and len(dev)==2*dev_per_bucket and len({r["bucket"] for r in dev})==2
     if {r["key"] for r,_ in train}&{r["key"] for r in dev}:raise RuntimeError("partition overlap")
     return train,dev,eligible
 def audit_report(stats,train,dev,eligible,**meta):
     def record(r):return {k:v for k,v in r.items() if k not in ("question","answer","target")}|{"target_tokens":len(r["target"])}
     return dict(**meta,**stats,selected_train=[record(r) for r,_ in train],selected_dev=[record(r) for r in dev],training_eligible=bool(eligible))
 
-def evaluate(model,tok,rows):
+def stop_reason(gen,eos,budget):
+    if len(gen) and int(gen[-1]) in eos:return 'eos'
+    return 'token_budget' if len(gen)>=budget else 'early_stop_or_time_budget'
+
+def paired_summary(before,after):
+    a={r['key']:r for r in before['rows']};b={r['key']:r for r in after['rows']}
+    if len(a)!=len(before['rows']) or len(b)!=len(after['rows']) or set(a)!=set(b):raise ValueError('paired evaluation mismatch')
+    return dict(total=len(a),gained=sum(not a[k]['correct'] and b[k]['correct'] for k in a),lost=sum(a[k]['correct'] and not b[k]['correct'] for k in a),both_correct=sum(a[k]['correct'] and b[k]['correct'] for k in a),before_seconds=sum(a[k]['seconds'] for k in a),after_seconds=sum(b[k]['seconds'] for k in a),before_tokens=sum(a[k]['tokens'] for k in a),after_tokens=sum(b[k]['tokens'] for k in a))
+
+def evaluate(model,tok,rows,max_new=2048,max_seconds=120):
     import torch
     model.eval();out=[]
     for r in rows:
         ids=tok(prompt(tok,r["question"]),return_tensors="pt",add_special_tokens=False).input_ids
         if ids.shape[1]>768:raise ValueError("prompt budget")
         start=time.monotonic()
+        print(json.dumps(dict(eval_start=r['key'],budget=max_new,max_seconds=max_seconds)),flush=True)
         with torch.no_grad():
-            seq=model.generate(ids,attention_mask=torch.ones_like(ids),max_new_tokens=2048,do_sample=False,use_cache=True,pad_token_id=tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id)
+            seq=model.generate(ids,attention_mask=torch.ones_like(ids),max_new_tokens=max_new,max_time=max_seconds,do_sample=False,use_cache=True,pad_token_id=tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id)
         gen=seq[0,ids.shape[1]:];eos=model.generation_config.eos_token_id;eos=[eos] if isinstance(eos,int) else (eos or [])
-        cut=len(gen)==2048 and int(gen[-1]) not in eos;raw=tok.decode(gen,skip_special_tokens=True)
+        reason=stop_reason(gen,eos,max_new);cut=reason!='eos';raw=tok.decode(gen,skip_special_tokens=True)
         sc=eval_score(raw,r["answer"],cut)
-        out.append(dict(key=r["key"],bucket=r["bucket"],tokens=len(gen),seconds=time.monotonic()-start,response_sha256=digest(raw.encode()),correct=sc["relaxed"],truncated=cut))
+        out.append(dict(key=r["key"],bucket=r["bucket"],tokens=len(gen),seconds=time.monotonic()-start,response_sha256=digest(raw.encode()),correct=sc["relaxed"],truncated=cut,stop_reason=reason))
         print(json.dumps(out[-1]),flush=True)
     return dict(total=len(out),correct=sum(r["correct"] for r in out),truncated=sum(r["truncated"] for r in out),seconds=sum(r["seconds"] for r in out),tokens=sum(r["tokens"] for r in out),rows=out)
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--blocked",required=True);p.add_argument("--out",required=True);p.add_argument("--scan",type=int,default=4000);p.add_argument("--revision",default=REVISION);p.add_argument("--audit-only",action="store_true");a=p.parse_args()
-    if not 100<=a.scan<=5000:raise ValueError("scan budget")
+    p=argparse.ArgumentParser();p.add_argument("--blocked",required=True);p.add_argument("--out",required=True);p.add_argument("--scan",type=int,default=4000);p.add_argument("--revision",default=REVISION);p.add_argument("--audit-only",action="store_true");p.add_argument("--per-bucket",type=int,default=12);p.add_argument("--dev-per-bucket",type=int,default=4);a=p.parse_args()
+    if not 100<=a.scan<=5000 or not 8<=a.per_bucket<=16 or not 2<=a.dev_per_bucket<=4:raise ValueError("scan/selection budget")
     from datasets import load_dataset
     from huggingface_hub import HfApi
     from transformers import AutoTokenizer
@@ -126,14 +137,14 @@ def main():
     blocked=blocked_keys(a.blocked)
     ds=load_dataset(SOURCE,"default",revision=rev,split="train",streaming=True)
     it=iter(ds)
-    try:groups,stats=select(itertools.islice(it,a.scan),tok,blocked)
+    try:groups,stats=select(itertools.islice(it,a.scan),tok,blocked,cap=24)
     finally:
         close=getattr(it,"close",None)
         if close:close()
         del it,ds
-    train,dev,eligible=choose_fit(groups,tok)
+    train,dev,eligible=choose_fit(groups,tok,a.per_bucket,a.dev_per_bucket)
     out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
-    report=audit_report(stats,train,dev,eligible,source=SOURCE,revision=rev,license="Apache-2.0",config="default",split="train",model=name,model_revision=modelrev,blocked=len(blocked),scope="upstream Math Verify and complete flags, own terminal rational agreement; no independent step validation; exact dedup only; no published source text")
+    report=audit_report(stats,train,dev,eligible,source=SOURCE,revision=rev,license="Apache-2.0",config="default",split="train",model=name,model_revision=modelrev,blocked=len(blocked),per_bucket=a.per_bucket,dev_per_bucket=a.dev_per_bucket,scope="upstream Math Verify and complete flags, own terminal rational agreement; no independent step validation; exact dedup only; no published source text")
     (out/"audit.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print(json.dumps({k:v for k,v in report.items() if k not in ("selected_train","selected_dev")}),flush=True)
     if a.audit_only or not eligible:return
@@ -144,28 +155,51 @@ def main():
     base=AutoModelForCausalLM.from_pretrained(name,torch_dtype=torch.bfloat16,low_cpu_mem_usage=True,**kw)
     if base.config.model_type!=arch:raise ValueError("architecture")
     for k in ("temperature","top_p","top_k"):setattr(base.generation_config,k,None)
-    before=evaluate(base,tok,dev)
     model=get_peft_model(base,LoraConfig(task_type="CAUSAL_LM",r=8,lora_alpha=16,lora_dropout=0,target_modules=["q_proj","v_proj"]))
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant":False})
     model.enable_input_require_grads()
     params=[p for p in model.parameters() if p.requires_grad];opt=torch.optim.AdamW(params,lr=5e-5)
     random.Random(42).shuffle(train);model.train();losses=[];t=time.monotonic()
+    def checkpoint():
+        path=out/("checkpoint-%03d"%len(losses));model.save_pretrained(path,safe_serialization=True)
+        state=dict(status="trained_not_evaluated",steps=len(losses),model=name,model_revision=modelrev,target_tokens=sum(len(r["target"]) for r,_ in train[:len(losses)]),train_keys=[r["key"] for r,_ in train[:len(losses)]],losses=list(losses),weight_sha256=digest((path/"adapter_model.safetensors").read_bytes()),training_seconds=time.monotonic()-t)
+        (path/"stage.json").write_text(json.dumps(state,ensure_ascii=False,indent=2),encoding="utf-8")
+        print(json.dumps(state),flush=True)
     for i,(r,pre) in enumerate(train):
         target=r["target"]
         ids=torch.tensor([pre+target]);labels=torch.tensor([[-100]*len(pre)+target])
         opt.zero_grad(set_to_none=True);loss=model(input_ids=ids,labels=labels,use_cache=False).loss
         if not torch.isfinite(loss):raise RuntimeError("nonfinite")
-        loss.backward();torch.nn.utils.clip_grad_norm_(params,1.0);opt.step();losses.append(float(loss.detach()))
+        loss.backward();torch.nn.utils.clip_grad_norm_(params,1.0,error_if_nonfinite=True);opt.step();losses.append(float(loss.detach()))
         print(json.dumps(dict(step=i+1,target_tokens=len(target),loss=losses[-1])),flush=True)
+        if (i+1)%8==0 or i+1==len(train):checkpoint()
     train_seconds=time.monotonic()-t
     model.gradient_checkpointing_disable()
-    after=evaluate(model,tok,dev)
     model.save_pretrained(out/"adapter",safe_serialization=True)
+    # 先保存权重再评测，避免推理超时丢失训练成果；冻结底座禁用适配器作为同预算基线。
+    report.update(status="trained_not_evaluated",steps=len(losses),train_target_tokens=sum(len(r["target"]) for r,_ in train),training_seconds=train_seconds,losses=losses,
+      trainable=sum(v.numel() for v in params),weight_sha256=digest((out/"adapter/adapter_model.safetensors").read_bytes()),eval_budget=dict(max_new=2048,soft_seconds=120))
+    def save_report():
+        (out/"metrics.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+    save_report()
+    with model.disable_adapter():
+        before=evaluate(model,tok,dev)
+    report["before"]=before;save_report()
+    after=evaluate(model,tok,dev)
+    report["after"]=after;report["paired"]=paired_summary(before,after)
+    # 原试验每桶前两条开发题；扩展题单列，不能混淆新旧评测。
+    original={r["key"] for b in ("256-1023","1024-2047") for r in [v for v in dev if v["bucket"]==b][:2]}
+    for label,keys in (("original_dev",original),("additional_dev",{r["key"] for r in dev}-original)):
+        report[label]=paired_summary({"rows":[r for r in before["rows"] if r["key"] in keys]},{"rows":[r for r in after["rows"] if r["key"] in keys]})
+    save_report()
     restored=PeftModel.from_pretrained(model.unload(),out/"adapter")
     replay=evaluate(restored,tok,dev[:1])
-    if replay["rows"][0]["response_sha256"]!=after["rows"][0]["response_sha256"]:raise RuntimeError("reload mismatch")
-    report.update(status="completed",steps=len(losses),train_target_tokens=sum(len(r["target"]) for r,_ in train),training_seconds=train_seconds,losses=losses,
-      before=before,after=after,trainable=sum(v.numel() for v in params),weight_sha256=digest((out/"adapter/adapter_model.safetensors").read_bytes()),reload_first_matches=True)
+    if replay["rows"][0]["truncated"] or after["rows"][0]["truncated"]:
+        report["reload_first_matches"]=None
+    else:
+        report["reload_first_matches"]=replay["rows"][0]["response_sha256"]==after["rows"][0]["response_sha256"]
+        if not report["reload_first_matches"]:raise RuntimeError("reload mismatch")
+    report["status"]="completed"
     try:
         import resource
         report["peak_rss_kib_linux"]=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss

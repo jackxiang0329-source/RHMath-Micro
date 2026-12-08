@@ -1,5 +1,5 @@
 import unittest
-from rhmath_micro.openr1_long_curriculum import admit,bucket,trace_text,select,audit_report
+from rhmath_micro.openr1_long_curriculum import admit,bucket,trace_text,select,audit_report,choose_fit,stop_reason,paired_summary
 from rhmath_micro.openmath_distill import qkey
 class Tok:
     eos_token_id=0
@@ -27,3 +27,26 @@ class LongTeacherTest(unittest.TestCase):
         self.assertNotIn("target",a["selected_train"][0])
         self.assertNotIn("question",a["selected_train"][0])
         self.assertEqual(a["selected_train"][0]["target_tokens"],1101)
+
+    def test_bounded_selection_and_paired_evaluation(self):
+        class PromptTok:
+            def apply_chat_template(self,*args,**kwargs):return "prompt"
+            def encode(self,*args,**kwargs):return [1]*32
+        groups={}
+        for part,count in (("train",12),("dev",4)):
+            for b,n in (("256-1023",500),("1024-2047",1500)):
+                groups[(part,b)]=[dict(key=f"{part}:{b}:{i}",question="fixture",target=[1]*n,bucket=b) for i in range(count)]
+        train,dev,eligible=choose_fit(groups,PromptTok(),12,4)
+        self.assertTrue(eligible);self.assertEqual(len(train),24);self.assertEqual(len(dev),8)
+        self.assertEqual(len({r["key"] for r,_ in train}),24)
+        groups[("train","256-1023")].pop()
+        self.assertFalse(choose_fit(groups,PromptTok(),12,4)[2])
+        with self.assertRaises(ValueError):choose_fit(groups,PromptTok(),17,4)
+        self.assertEqual(stop_reason([1,0],[0],2),"eos")
+        self.assertEqual(stop_reason([1,1],[0],2),"token_budget")
+        self.assertEqual(stop_reason([1],[0],2),"early_stop_or_time_budget")
+        def report(v):
+            return {"rows":[dict(key=str(i),correct=x,seconds=1,tokens=2) for i,x in enumerate(v)]}
+        pair=paired_summary(report([True,False]),report([False,True]))
+        self.assertEqual((pair["gained"],pair["lost"],pair["total"]),(1,1,2))
+        with self.assertRaises(ValueError):paired_summary(report([True]),report([True,False]))
