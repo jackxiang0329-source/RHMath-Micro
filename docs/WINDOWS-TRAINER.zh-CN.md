@@ -17,3 +17,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\windows\install-loca
 ## 实验结果与权重门槛
 最新 [OpenR1长推导实验](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48033786843) 已实际完成：24步，30317监督token，552.07秒，Linux峰值7398872 KiB（约7.06GiB）；开发8题5→4，gained=0,lost=1，截断1→1，生成耗时393.74→373.33秒；重载一致。权重8ff684327db9a3b857a2ce73de93e352466409101c5f2b0d3d8ff6cdcc6e68fc 为日志报告，未独立重算。正确率退化，不自动采用。强教师实验同样未达升级标准。先以小规模验证训练管线，再改进数学语料、过程纠错、知识回放、不同学科迁移与严格证明评测，而非堆叠训练次数。
 上一轮云端入口基础CI [48037486772](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48037486772) 已通过，不表示GPU真训通过。本轮新增管理器参数测试和 Windows 无模型下载测试；真实训练需用户主动在电脑运行。
+
+
+## 权重继承门槛
+按 [有效学习规范](TRAINING-GAIN.zh-CN.md) 核对完整会话及最终阶段 SHA、逐题开发收益，未达门槛拒绝继承；仍须人工独立复核。默认保守学习率2e-5、预留后评测时间；真实用户电脑未训练。

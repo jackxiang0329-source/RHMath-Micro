@@ -79,6 +79,8 @@ def main():
                 manifest=Path(parent.get()).expanduser().resolve()
                 if not manifest.is_relative_to(root) or not manifest.is_file():raise ValueError("仅选择本地公开训练阶段指标")
                 if not messagebox.askyesno("权重继承","已独立评测该权重并确认没有退化？"):return
+                from .training_gain import checked_stage
+                checked_stage(manifest)
                 from .long_reasoning import adapter_info
                 adapter,_=adapter_info(manifest.parent/"adapter",manifest,"qwen")
                 pm=(adapter,manifest)
@@ -111,7 +113,10 @@ def main():
                     with state["logpath"].open("rb") as f:
                         f.seek(state["offset"]);append(f.read().decode("utf-8",errors="replace"))
                     release();state["proc"]=None
-                    status.set("进程退出码 %s；请查看实际日志、metrics.json 及阶段权重，不自动择优。"%rc)
+                    status.set("进程退出码 %s；请查看日志与阶段指标，不自动晋级。"%rc)
+                    report=state["out"]/"metrics.json"
+                    if report.is_file():
+                        data=json.loads(report.read_text(encoding="utf-8"));status.set("退出码 %s；开发门槛：%s；仍需独立复核。"%(rc,data.get("gain_gate",{}).get("decision","unavailable")))
             except OSError as exc:status.set("日志读取异常："+str(exc))
         win.after(1000,poll)
     buttons=ttk.Frame(frame);buttons.pack(fill="x",pady=6)

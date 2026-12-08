@@ -32,13 +32,13 @@ def paired(before,after):
                 after_incomplete=sum(not r["complete"] for r in after),
                 before_seconds=sum(r["seconds"] for r in before),after_seconds=sum(r["seconds"] for r in after))
 
-def rows_for(source,blocked,steps,dev_per_topic=2):
+def rows_for(source,blocked,steps,dev_per_topic=2,train_seed=42):
     from .reasoning_curriculum import generate
     academic=generate("dev",dev_per_topic,20261208)
     if source=="original":
-        rows=generate("train",min(32,max(2,math.ceil(steps/8))),42)
+        rows=generate("train",min(32,max(2,math.ceil(steps/8))),train_seed)
         train=[dict(key=r["key"],question=r["question"],target=r["reasoning"],answer=r["answer"],domain="academic") for r in rows]
-        meta=dict(source="original_exact_checked",seed=42)
+        meta=dict(source="original_exact_checked",seed=train_seed)
         dev=[]
     elif source=="openmath":
         if not blocked:raise ValueError("frozen exclusion folder required for teacher corpus")
@@ -64,10 +64,10 @@ def rows_for(source,blocked,steps,dev_per_topic=2):
         dev=[conv(r) for r in data["dev"][:4]]
         meta=dict(source=SOURCE,revision=REVISION,license="CC-BY-4.0",audit=audit,excluded=len(exclude))
         # 保留原有八学科回放，降低单一教师分布偏移；不把回放称为已证明有效。
-        replay=generate("train",2,42)
+        replay=generate("train",2,train_seed)
         train=[dict(key=r["key"],question=r["question"],target=r["reasoning"],answer=r["answer"],domain="academic") for r in replay]+train
     else:raise ValueError("source")
-    dev+= [dict(key=r["key"],question=r["question"],answer=r["answer"],domain="academic") for r in academic]
+    dev+= [dict(key=r["key"],question=r["question"],answer=r["answer"],domain="academic",topic=r["topic"]) for r in academic]
     if {r["key"] for r in train}&{r["key"] for r in dev}:raise ValueError("train/dev overlap")
     return train,dev,meta
 
@@ -83,6 +83,8 @@ def main():
     p.add_argument("--parent-adapter");p.add_argument("--parent-manifest")
     p.add_argument("--local-guard",action="store_true");p.add_argument("--stop-file");p.add_argument("--dev-per-topic",type=int,choices=(1,2),default=2)
     p.add_argument("--threads",type=int,choices=(2,4),default=2)
+    p.add_argument("--train-seed",type=int,default=42)
+    p.add_argument("--learning-rate",type=float,choices=(1e-5,2e-5,5e-5),default=2e-5)
     a=p.parse_args()
     settings=plan(a.device,a.precision,a.steps,a.context,a.minutes)
     if not 64<=a.eval_tokens<=1024 or bool(a.parent_adapter)!=bool(a.parent_manifest):p.error("evaluation/parent budget")
@@ -125,7 +127,7 @@ def main():
         load.update(quantization_config=BitsAndBytesConfig(load_in_4bit=True,bnb_4bit_quant_type="nf4",bnb_4bit_use_double_quant=True,bnb_4bit_compute_dtype=dtype),device_map={"":0})
     tok=AutoTokenizer.from_pretrained(name,**kw)
     if tok.eos_token_id is None:raise ValueError("missing tokenizer EOS")
-    train,dev,source=rows_for(a.source,a.blocked,a.steps,a.dev_per_topic)
+    train,dev,source=rows_for(a.source,a.blocked,a.steps,a.dev_per_topic,a.train_seed)
     def encode(r):
         fn=teacher_prompt if r["domain"]=="teacher" else academic_prompt
         return tok.encode(fn(tok,r["question"]),add_special_tokens=False)
@@ -135,7 +137,7 @@ def main():
         if len(prefix)+len(target)<=a.context:fit.append((r,prefix,target))
     if a.source=="openmath" and sum(r["domain"]=="teacher" for r,_,_ in fit)<96:raise RuntimeError("too few complete teacher targets fit context")
     if len(fit)<a.steps or any(len(encode(r))+a.eval_tokens>CONTEXT[a.base] for r in dev):raise RuntimeError("insufficient context-fitting data")
-    random.Random(42).shuffle(fit)
+    random.Random(a.train_seed).shuffle(fit)
     if a.source=="openmath":
         replay=[x for x in fit if x[0]["domain"]=="academic"]
         teacher=[x for x in fit if x[0]["domain"]=="teacher"]
@@ -149,7 +151,7 @@ def main():
     parent,pm=adapter_info(a.parent_adapter,a.parent_manifest,a.base) if a.parent_adapter else (None,None)
     manifest=dict(base=name,base_revision=rev,settings=settings,device=device,dtype=str(dtype),source=source,threads=a.threads,dev_per_topic=a.dev_per_topic,
                   train_keys=[r["key"] for r,_,_ in fit],dev_keys=[r["key"] for r in dev],
-                  parent_weight_sha256=pm["weight_sha256"] if pm else None,
+                  parent_weight_sha256=pm["weight_sha256"] if pm else None,train_seed=a.train_seed,learning_rate=a.learning_rate,eval_tokens=a.eval_tokens,
                   train_target_sha256=digest(json.dumps([t for _,_,t in fit]).encode()),
                   scope="public-only corpus; exact-answer development, not proof certification or blind test")
     (out/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding="utf-8")
@@ -164,7 +166,7 @@ def main():
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant":False})
     model.enable_input_require_grads()
     params=[v for v in model.parameters() if v.requires_grad]
-    opt=torch.optim.AdamW(params,lr=5e-5)
+    opt=torch.optim.AdamW(params,lr=a.learning_rate)
     scaler=torch.amp.GradScaler("cuda",enabled=device=="cuda" and dtype==torch.float16)
     def evaluate():
         model.eval();result=[]
@@ -182,7 +184,7 @@ def main():
             generated=seq[0,ids.shape[1]:].tolist()
             complete=bool(generated and generated[-1] in eos)
             raw=tok.decode(generated,skip_special_tokens=True)
-            result.append(dict(key=r["key"],domain=r["domain"],tokens=len(generated),seconds=time.monotonic()-t,complete=complete,correct=eval_score(raw,r["answer"],not complete)["relaxed"],response_sha256=digest(raw.encode())))
+            result.append(dict(key=r["key"],domain=r["domain"]+(":"+r["topic"] if "topic" in r else ""),tokens=len(generated),seconds=time.monotonic()-t,complete=complete,correct=eval_score(raw,r["answer"],not complete)["relaxed"],response_sha256=digest(raw.encode())))
         return result
     # 父权重存在时基线是父权重本身，禁止拿原始底座冒充父权重。
     before=evaluate()
@@ -197,7 +199,7 @@ def main():
     reason=None
     for r,prefix,target in fit:
         reason=guard()
-        if reason or remaining()<=0 or len(before)!=len(dev):break
+        if reason or remaining()<=max(60,sum(r["seconds"] for r in before)*1.2) or len(before)!=len(dev):break
         ids=torch.tensor([prefix+target],device=device);labels=torch.tensor([[-100]*len(prefix)+target],device=device)
         opt.zero_grad(set_to_none=True);loss=model(input_ids=ids,labels=labels,use_cache=False).loss
         if not torch.isfinite(loss):raise RuntimeError("nonfinite loss")
@@ -216,7 +218,9 @@ def main():
                  latest_stage=latest[0].name if latest else None,weight_sha256=latest[1]["weight_sha256"] if latest else None,
                  before=before,after=after,peak_cuda_allocated_bytes=torch.cuda.max_memory_allocated() if device=="cuda" else None,
                  promotion="not_approved")
-    if len(before)==len(after)==len(dev) and len(losses)==a.steps:
+    from .training_gain import assess_gain
+    summary["gain_gate"]=assess_gain(before,after,manifest["dev_keys"])
+    if len(before)==len(after)==len(dev) and len(losses)==a.steps and not reason:
         summary["status"]="completed_development"
         summary["paired"]={d:paired([r for r in before if r["domain"]==d],[r for r in after if r["domain"]==d]) for d in sorted({r["domain"] for r in dev})}
     (out/"metrics.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
