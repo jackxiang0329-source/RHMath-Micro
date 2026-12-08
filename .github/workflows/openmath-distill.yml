@@ -1,0 +1,39 @@
+name: Strong teacher mathematical reasoning distillation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/openmath-distill.yml']
+permissions:
+  contents: read
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements-academic.txt
+      - run: python -m unittest discover -s tests -p 'test_openmath_distill.py' -v
+      - name: Fetch frozen excluded evaluation files
+        run: |
+          mkdir "$RUNNER_TEMP/exclude"
+          for subject in Abstract_algebra Calculus_-_multivariable Complex_analysis Differential_equations Linear_algebra Probability; do
+            curl -fsSL --retry 2 --max-time 60 --max-filesize 3000000 "https://huggingface.co/datasets/UGMathBench/ugmathbench/resolve/1c727eb25bc700cd1395db88ef0684fb801b54aa/data/$subject.json" -o "$RUNNER_TEMP/exclude/$subject.json"
+          done
+          python -m rhmath_micro.ugmath_scalar_eval --data "$RUNNER_TEMP/exclude" --audit-only --out "$RUNNER_TEMP/exclusion-audit.json"
+      - run: python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -r requirements-compare.txt datasets==4.4.1
+      - run: python -m rhmath_micro.openmath_distill --blocked "$RUNNER_TEMP/exclude" --out artifacts/openmath
+        env:
+          OMP_NUM_THREADS: '2'
+          HF_HUB_DISABLE_TELEMETRY: '1'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: openmath-distill-${{ github.sha }}
+          path: artifacts/openmath/
+          if-no-files-found: ignore
+          retention-days: 14
