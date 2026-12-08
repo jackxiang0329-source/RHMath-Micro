@@ -1,0 +1,205 @@
+"""有界公开数学SFT：CPU/CUDA LoRA及单卡QLoRA，纯模型配对评测。"""
+import argparse
+import hashlib
+import json
+import math
+import random
+import shutil
+import time
+from pathlib import Path
+
+def digest(value):
+    return hashlib.sha256(value).hexdigest()
+
+def plan(device, precision, steps, context, minutes):
+    if device not in ("auto","cpu","cuda") or precision not in ("lora","qlora"):
+        raise ValueError("device/precision")
+    if type(steps) is not int or not 8<=steps<=256 or context not in (512,1024,2048) or not 5<=minutes<=60:
+        raise ValueError("bounded experiment budget")
+    if device=="cpu" and precision=="qlora":
+        raise ValueError("QLoRA requires compatible CUDA GPU")
+    return dict(device=device,precision=precision,steps=steps,context=context,minutes=minutes)
+
+def paired(before,after):
+    a={r["key"]:r for r in before};b={r["key"]:r for r in after}
+    if len(a)!=len(before) or len(b)!=len(after) or set(a)!=set(b) or not a:
+        raise ValueError("paired evaluation mismatch")
+    return dict(total=len(a),before_correct=sum(r["correct"] for r in before),
+                after_correct=sum(r["correct"] for r in after),
+                gained=sum(not a[k]["correct"] and b[k]["correct"] for k in a),
+                lost=sum(a[k]["correct"] and not b[k]["correct"] for k in a),
+                before_incomplete=sum(not r["complete"] for r in before),
+                after_incomplete=sum(not r["complete"] for r in after),
+                before_seconds=sum(r["seconds"] for r in before),after_seconds=sum(r["seconds"] for r in after))
+
+def rows_for(source,blocked,steps):
+    from .reasoning_curriculum import generate
+    academic=generate("dev",2,20261208)
+    if source=="original":
+        rows=generate("train",min(32,max(2,math.ceil(steps/8))),42)
+        train=[dict(key=r["key"],question=r["question"],target=r["reasoning"],answer=r["answer"],domain="academic") for r in rows]
+        meta=dict(source="original_exact_checked",seed=42)
+        dev=[]
+    elif source=="openmath":
+        if not blocked:raise ValueError("frozen exclusion folder required for teacher corpus")
+        from .openmath_distill import SOURCE,REVISION,select,blocked_keys
+        from datasets import load_dataset
+        from huggingface_hub import HfApi
+        from itertools import islice
+        info=HfApi().dataset_info(SOURCE,revision=REVISION)
+        if info.sha!=REVISION or not info.card_data or info.card_data.license!="cc-by-4.0":
+            raise ValueError("teacher revision/license mismatch")
+        exclude=blocked_keys(blocked)
+        ds=load_dataset(SOURCE,revision=REVISION,split="train_1M",streaming=True)
+        it=iter(ds)
+        try:data,audit=select(islice(it,60000),exclude)
+        finally:
+            close=getattr(it,"close",None)
+            if close:close()
+        if len(data["train"])<96 or len(data["dev"])<8:
+            raise ValueError("teacher admission below minimum")
+        def conv(r):
+            return dict(key=r["key"],question=r["question"],target=r["solution"]+"\nAnswer: "+r["answer"],answer=r["answer"],domain="teacher")
+        train=[conv(r) for r in data["train"]]
+        dev=[conv(r) for r in data["dev"][:4]]
+        meta=dict(source=SOURCE,revision=REVISION,license="CC-BY-4.0",audit=audit,excluded=len(exclude))
+        # 保留原有八学科回放，降低单一教师分布偏移；不把回放称为已证明有效。
+        replay=generate("train",2,42)
+        train=[dict(key=r["key"],question=r["question"],target=r["reasoning"],answer=r["answer"],domain="academic") for r in replay]+train
+    else:raise ValueError("source")
+    dev+= [dict(key=r["key"],question=r["question"],answer=r["answer"],domain="academic") for r in academic]
+    if {r["key"] for r in train}&{r["key"] for r in dev}:raise ValueError("train/dev overlap")
+    return train,dev,meta
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--base",choices=("qwen","minicpm","math"),default="qwen")
+    p.add_argument("--source",choices=("original","openmath"),default="original")
+    p.add_argument("--blocked");p.add_argument("--device",choices=("auto","cpu","cuda"),default="auto")
+    p.add_argument("--precision",choices=("lora","qlora"),default="lora")
+    p.add_argument("--steps",type=int,default=32);p.add_argument("--context",type=int,default=1024)
+    p.add_argument("--minutes",type=int,default=30);p.add_argument("--eval-tokens",type=int,default=512)
+    p.add_argument("--out",required=True);p.add_argument("--allow-download",action="store_true")
+    p.add_argument("--parent-adapter");p.add_argument("--parent-manifest")
+    a=p.parse_args()
+    settings=plan(a.device,a.precision,a.steps,a.context,a.minutes)
+    if not 64<=a.eval_tokens<=1024 or bool(a.parent_adapter)!=bool(a.parent_manifest):p.error("evaluation/parent budget")
+    if a.source=="openmath" and not a.allow_download:p.error("teacher source needs explicit download")
+    import torch
+    from transformers import AutoTokenizer,AutoModelForCausalLM,BitsAndBytesConfig
+    from peft import LoraConfig,get_peft_model,PeftModel,prepare_model_for_kbit_training
+    from .math_backbone_probe import MODELS,eval_score
+    from .long_reasoning import adapter_info,CONTEXT
+    from .openmath_distill import prompt as teacher_prompt
+    from .reasoning_adapt import prompt as academic_prompt
+    torch.manual_seed(42);torch.set_num_threads(2)
+    device="cuda" if a.device=="auto" and torch.cuda.is_available() else "cpu" if a.device=="auto" else a.device
+    if device=="cuda" and not torch.cuda.is_available():raise RuntimeError("no GPU assigned; stop instead of silent CPU fallback")
+    if a.precision=="qlora" and device!="cuda":raise RuntimeError("QLoRA requires GPU")
+    if device=="cpu":
+        from .resource_preflight import assess,snapshot
+        if not assess(*snapshot(),7,3)["allowed"]:raise RuntimeError("CPU memory preflight")
+    if a.context+a.eval_tokens>CONTEXT[a.base]:raise ValueError("context budget")
+    out=Path(a.out).expanduser().resolve()
+    if out.exists():raise ValueError("new output directory required")
+    out.parent.mkdir(parents=True,exist_ok=True)
+    if shutil.disk_usage(out.parent).free<5*1024**3:raise RuntimeError("low output disk")
+    out.mkdir()
+    started=time.monotonic();deadline=started+a.minutes*60
+    def remaining():return deadline-time.monotonic()
+    name,rev,arch=MODELS[a.base]
+    kw=dict(revision=rev,trust_remote_code=False,local_files_only=not a.allow_download)
+    dtype=torch.float32 if device=="cpu" else torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    load=dict(torch_dtype=dtype,low_cpu_mem_usage=True,**kw)
+    if a.precision=="qlora":
+        load.update(quantization_config=BitsAndBytesConfig(load_in_4bit=True,bnb_4bit_quant_type="nf4",bnb_4bit_use_double_quant=True,bnb_4bit_compute_dtype=dtype),device_map={"":0})
+    tok=AutoTokenizer.from_pretrained(name,**kw)
+    if tok.eos_token_id is None:raise ValueError("missing tokenizer EOS")
+    train,dev,source=rows_for(a.source,a.blocked,a.steps)
+    def encode(r):
+        fn=teacher_prompt if r["domain"]=="teacher" else academic_prompt
+        return tok.encode(fn(tok,r["question"]),add_special_tokens=False)
+    fit=[]
+    for r in train:
+        prefix=encode(r);target=tok.encode(r["target"],add_special_tokens=False)+[tok.eos_token_id]
+        if len(prefix)+len(target)<=a.context:fit.append((r,prefix,target))
+    if a.source=="openmath" and sum(r["domain"]=="teacher" for r,_,_ in fit)<96:raise RuntimeError("too few complete teacher targets fit context")
+    if len(fit)<a.steps or any(len(encode(r))+a.eval_tokens>CONTEXT[a.base] for r in dev):raise RuntimeError("insufficient context-fitting data")
+    random.Random(42).shuffle(fit)
+    if a.source=="openmath":
+        replay=[x for x in fit if x[0]["domain"]=="academic"]
+        teacher=[x for x in fit if x[0]["domain"]=="teacher"]
+        # 每四条教师轨迹穿插一条回放，不重复采样、不丢失完整目标。
+        ordered=[]
+        while teacher or replay:
+            ordered.extend(teacher[:4]);del teacher[:4]
+            if replay:ordered.append(replay.pop(0))
+        fit=ordered
+    fit=fit[:a.steps]
+    parent,pm=adapter_info(a.parent_adapter,a.parent_manifest,a.base) if a.parent_adapter else (None,None)
+    manifest=dict(base=name,base_revision=rev,settings=settings,device=device,dtype=str(dtype),source=source,
+                  train_keys=[r["key"] for r,_,_ in fit],dev_keys=[r["key"] for r in dev],
+                  parent_weight_sha256=pm["weight_sha256"] if pm else None,
+                  train_target_sha256=digest(json.dumps([t for _,_,t in fit]).encode()),
+                  scope="public-only corpus; exact-answer development, not proof certification or blind test")
+    (out/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding="utf-8")
+    if remaining()<=0:raise RuntimeError("session budget exhausted before model load")
+    base=AutoModelForCausalLM.from_pretrained(name,**load)
+    if base.config.model_type!=arch:raise ValueError("architecture")
+    if a.precision=="qlora":base=prepare_model_for_kbit_training(base,use_gradient_checkpointing=True,gradient_checkpointing_kwargs={"use_reentrant":False})
+    else:base=base.to(device)
+    for k in ("temperature","top_p","top_k"):setattr(base.generation_config,k,None)
+    model=PeftModel.from_pretrained(base,parent,is_trainable=True,local_files_only=True) if parent else get_peft_model(base,LoraConfig(task_type="CAUSAL_LM",r=8,lora_alpha=16,lora_dropout=0,target_modules=["q_proj","v_proj"]))
+    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant":False})
+    model.enable_input_require_grads()
+    params=[v for v in model.parameters() if v.requires_grad]
+    opt=torch.optim.AdamW(params,lr=5e-5)
+    scaler=torch.amp.GradScaler("cuda",enabled=device=="cuda" and dtype==torch.float16)
+    def evaluate():
+        model.eval();result=[]
+        eos=model.generation_config.eos_token_id;eos={eos} if isinstance(eos,int) else set(eos or [])
+        if not eos:raise ValueError("missing model EOS")
+        for r in dev:
+            if remaining()<=0:break
+            ids=torch.tensor([encode(r)],device=device);t=time.monotonic()
+            with torch.no_grad():
+                seq=model.generate(ids,attention_mask=torch.ones_like(ids),max_new_tokens=a.eval_tokens,max_time=max(0.1,min(90,remaining())),do_sample=False,use_cache=True,pad_token_id=tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id)
+            generated=seq[0,ids.shape[1]:].tolist()
+            complete=bool(generated and generated[-1] in eos)
+            raw=tok.decode(generated,skip_special_tokens=True)
+            result.append(dict(key=r["key"],domain=r["domain"],tokens=len(generated),seconds=time.monotonic()-t,complete=complete,correct=eval_score(raw,r["answer"],not complete)["relaxed"],response_sha256=digest(raw.encode())))
+        return result
+    # 父权重存在时基线是父权重本身，禁止拿原始底座冒充父权重。
+    before=evaluate()
+    (out/"before.json").write_text(json.dumps(before,indent=2),encoding="utf-8")
+    model.train();losses=[];targets=0;latest=None;training_start=time.monotonic()
+    def save_stage():
+        stage=out/("stage-%04d"%len(losses));tmp=out/(".stage-%04d.tmp"%len(losses))
+        tmp.mkdir();model.save_pretrained(tmp/"adapter",safe_serialization=True)
+        record=dict(base=name,base_revision=rev,steps=len(losses),target_tokens=targets,weight_sha256=digest((tmp/"adapter/adapter_model.safetensors").read_bytes()),parent_weight_sha256=manifest["parent_weight_sha256"],status="trained_not_evaluated",scope="adapter warm start only; optimizer/RNG not saved")
+        (tmp/"metrics.json").write_text(json.dumps(record,indent=2),encoding="utf-8");tmp.rename(stage)
+        return stage,record
+    for r,prefix,target in fit:
+        if remaining()<=0 or len(before)!=len(dev):break
+        ids=torch.tensor([prefix+target],device=device);labels=torch.tensor([[-100]*len(prefix)+target],device=device)
+        opt.zero_grad(set_to_none=True);loss=model(input_ids=ids,labels=labels,use_cache=False).loss
+        if not torch.isfinite(loss):raise RuntimeError("nonfinite loss")
+        scaler.scale(loss).backward();scaler.unscale_(opt);torch.nn.utils.clip_grad_norm_(params,1.0,error_if_nonfinite=True)
+        scaler.step(opt);scaler.update();losses.append(float(loss.detach()));targets+=len(target)
+        if len(losses)%8==0:latest=save_stage()
+        print(json.dumps(dict(step=len(losses),target_tokens=targets,loss=losses[-1])),flush=True)
+    if losses and (latest is None or latest[1]["steps"]!=len(losses)):latest=save_stage()
+    training_seconds=time.monotonic()-training_start
+    model.gradient_checkpointing_disable()
+    after=evaluate() if latest else []
+    summary=dict(status="partial",steps=len(losses),target_tokens=targets,training_seconds=training_seconds,
+                 latest_stage=latest[0].name if latest else None,weight_sha256=latest[1]["weight_sha256"] if latest else None,
+                 before=before,after=after,peak_cuda_allocated_bytes=torch.cuda.max_memory_allocated() if device=="cuda" else None,
+                 promotion="not_approved")
+    if len(before)==len(after)==len(dev) and len(losses)==a.steps:
+        summary["status"]="completed_development"
+        summary["paired"]={d:paired([r for r in before if r["domain"]==d],[r for r in after if r["domain"]==d]) for d in sorted({r["domain"] for r in dev})}
+    (out/"metrics.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
+    print(json.dumps({k:v for k,v in summary.items() if k not in ("before","after")},indent=2),flush=True)
+
+if __name__=="__main__":main()

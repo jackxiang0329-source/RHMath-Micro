@@ -151,3 +151,7 @@ Lite 0.6B–1B 当前主线，Core 1.5B–2B 中长期主力候选，Advanced 3B
 
 ## GitHub / Windows 双轨训练
 [本地持续训练与硬件保护](docs/LOCAL-TRAINING.zh-CN.md)：本地私有SFT新增阶段权重保存、资源软停止及显式父权重热启动；未实现精确断点恢复、自动温度保护或Windows真机验证。GitHub继续合规有界实验，模型效果按独立评测决定。
+
+
+## 免费GPU多平台训练
+[云端协作研发规范](docs/CLOUD-TRAINING.zh-CN.md) · [Colab Notebook](notebooks/RHMath-Micro-Colab.ipynb) · [Kaggle Notebook](notebooks/RHMath-Micro-Kaggle.ipynb)。新增统一CPU/CUDA LoRA、单卡QLoRA候选入口与阶段热启动、配对开发评测。尚无真实GPU结果，不自动使用付费资源或公开发布权重。

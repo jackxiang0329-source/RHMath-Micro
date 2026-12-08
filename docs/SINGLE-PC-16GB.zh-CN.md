@@ -56,3 +56,6 @@ Windows 使用 GlobalMemoryStatusEx，Linux 读取 /proc/meminfo 的 MemAvailabl
 
 ## 双轨持续训练补充
 [本地持续训练、硬件保护和时长估算](LOCAL-TRAINING.zh-CN.md) 是本机训练执行补充规范。默认30分钟、2线程、按真实吞吐估时，优先保留已验证权重与独立评测。
+
+## 免费GPU候选路线
+[多平台训练规范](CLOUD-TRAINING.zh-CN.md) 补充公开训练的免费GPU候选路线，本机继续受16GB约束；真实GPU吞吐和数学增益待测。

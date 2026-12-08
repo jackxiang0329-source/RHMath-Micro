@@ -1,0 +1,4 @@
+-r requirements-compare.txt
+-r requirements-academic.txt
+datasets==4.4.1
+bitsandbytes>=0.45,<1
