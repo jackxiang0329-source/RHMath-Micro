@@ -82,3 +82,11 @@ Mathlib 4.19.0 真实核验八个一般性命题，无 sorryAx。32 类受控课
 - [自有仓库离线SFT](docs/LOCAL-SFT.zh-CN.md)
 
 固定规划权重新题候选正确2/12→7/12，错误负例2/6→0/6，评测耗时142.50→120.63秒；非纯模型成绩。两组128条纯模型训练已启动但尚未核实结束。Herald 44553条真实审计、44470条初筛候选、准入训练0。完整131/131通过，私有题解训练入口已实现但真实数据未运行。新外部10题证明两种固定策略均0/10，优先模型本体而非扩充规则。
+
+## 纯模型训练复验与正式开放证明监督
+- [本轮真实实验报告](docs/progress/2026-12-08-PURE-REASONING-PROOF.md)
+- [Herald 内核复验](docs/HERALD-VERIFIED.zh-CN.md) 与 [正式证明 LoRA](docs/HERALD-ADAPT.zh-CN.md)
+- [三底座同预算比较](docs/MATH-BACKBONE-PROBE.zh-CN.md) 与 [数学专用1.5B推理微调](docs/MATH-REASONING-ADAPT.zh-CN.md)
+- [UGMathBench 外部大学数学评测](docs/UGMATH-EVAL.zh-CN.md)
+
+Qwen3-0.6B 的128条仅答案/分步推理两组均0/16；格式改善但未证明纯模型数学能力提升。三底座256token比较均0/8且截断多，不能据此选择最终底座。Herald实际内核通过65条（46训练/19开发、7学科），证明LoRA及外部大学评测、数学专用1.5B训练已启动，尚无完成结果。完整138项测试已核实，最新配置复测在途。
