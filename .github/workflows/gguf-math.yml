@@ -1,4 +1,4 @@
-name: CPU GGUF mathematical accuracy and latency
+name: CPU GGUF four-precision mathematics
 on:
   workflow_dispatch:
   push:
@@ -9,7 +9,7 @@ permissions:
 jobs:
   quantize:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 65
     env:
       OMP_NUM_THREADS: '2'
       HF_HUB_DISABLE_TELEMETRY: '1'
@@ -23,6 +23,8 @@ jobs:
           python-version: '3.11'
       - run: python -m pip install -r requirements-academic.txt psutil
       - run: python -m unittest discover -s tests -p 'test_gguf_bench.py' -v
+      - run: python -m unittest discover -s tests -p 'test_quant_precision.py' -v
+      - run: python -m unittest discover -s tests -p 'test_adaptive_inference.py' -v
       - name: Build fixed CPU inference engine
         run: |
           git init "$RUNNER_TEMP/llama"
@@ -36,12 +38,15 @@ jobs:
           python -m venv "$RUNNER_TEMP/convert"
           "$RUNNER_TEMP/convert/bin/python" -m pip install -r "$RUNNER_TEMP/llama/requirements/requirements-convert_hf_to_gguf.txt" --index-url https://pypi.org/simple
           "$RUNNER_TEMP/convert/bin/python" -m pip install sympy psutil
-          "$RUNNER_TEMP/convert/bin/python" -m rhmath_micro.gguf_prepare --llama "$RUNNER_TEMP/llama" --out "$RUNNER_TEMP/models" --allow-download
+          "$RUNNER_TEMP/convert/bin/python" -m rhmath_micro.gguf_prepare --llama "$RUNNER_TEMP/llama" --out "$RUNNER_TEMP/models" --allow-download --extra-precisions
       - name: Measure pure model mathematics on CPU
         run: |
           mkdir -p artifacts
           cp "$RUNNER_TEMP/models/manifest.json" artifacts/conversion.json
-          python -m rhmath_micro.gguf_bench --server "$RUNNER_TEMP/llama/build/bin/llama-server" --f16 "$RUNNER_TEMP/models/model-f16.gguf" --q4 "$RUNNER_TEMP/models/model-q4.gguf" --manifest "$RUNNER_TEMP/models/manifest.json" --out artifacts/benchmark
+          python -m rhmath_micro.quant_precision --server "$RUNNER_TEMP/llama/build/bin/llama-server" --models "$RUNNER_TEMP/models" --out artifacts/benchmark
+      - name: Diagnose staged reasoning on same Q4 artifact (not approved for deployment)
+        run: |
+          python -m rhmath_micro.adaptive_inference --server "$RUNNER_TEMP/llama/build/bin/llama-server" --q4 "$RUNNER_TEMP/models/model-q4.gguf" --manifest "$RUNNER_TEMP/models/manifest.json" --out artifacts/adaptive
       - uses: actions/upload-artifact@v4
         if: always()
         with:
