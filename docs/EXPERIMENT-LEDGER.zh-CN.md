@@ -43,6 +43,8 @@ OpenR1第二阶段扫描4000、候选1226；截断1→1，生成393.74→373.33�
 
 截至本次文档整理查询：[Linux基础CI](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48043690642)和[Windows专项CI](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48043690574)均成功；[保守微调真实实验](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48043690560)已结束失败：收益门槛单元测试通过，但训练入口因 PyTorch 缺少 `float8_e8m0fnu` 属性而退出（依赖兼容性问题），无新增数学训练成绩或可晋级权重。安装日志进一步确认 `sympy==1.13.1` 与 PyTorch 2.9.1+cpu 的依赖冲突，解析器将 CPU 构建替换成了 PyPI 的 PyTorch 2.6.0。Windows真机和Kaggle/Colab GPU均未完成验证。文档整理不重启或取消训练。
 
+[本轮首次保守微调复跑](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48046096528)已通过依赖检查并完成16道题的基线生成。30分钟FP32会话的剩余时间不足以满足后评测预留，0/32次更新，无候选、无权重。CI的成功状态仅表示命令正常退出。后续复跑保持题目、学习率、训练步数和每题生成预算，采用BF16、40分钟软预算，并要求评测完整才算CI成功。
+
 ## 5. 历史原始报告索引
 
 合并前版本：[`601bd14b557645ee264d15cd16640974616cf408`](https://github.com/jackxiang0329-source/RHMath-Micro/tree/601bd14b557645ee264d15cd16640974616cf408)。原始实验账本：[Scratch/Adapt详细指标](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/docs/EXPERIMENT-LEDGER.zh-CN.md)；原[README完整阶段记录](https://github.com/jackxiang0329-source/RHMath-Micro/blob/601bd14b557645ee264d15cd16640974616cf408/README.md)。以下30份进度报告按旧文件名索引，内容与来源原样保留于Git历史，不再重复存放于main。

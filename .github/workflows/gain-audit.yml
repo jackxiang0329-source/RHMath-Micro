@@ -13,7 +13,7 @@ jobs:
   train:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,11 +26,20 @@ jobs:
       - run: python -m pip install "torch==2.9.1+cpu" -r requirements-local.txt
       - run: python -m pip check
       - run: python -c "import torch; assert torch.__version__ == '2.9.1+cpu' and torch.version.cuda is None"
-      - run: python -m rhmath_micro.cloud_train --device cpu --base qwen --source original --steps 32 --context 512 --eval-tokens 512 --dev-per-topic 2 --learning-rate 2e-5 --train-seed 73 --minutes 30 --allow-download --out artifacts/gain-audit
+      - run: python -m rhmath_micro.cloud_train --device cpu --cpu-dtype bfloat16 --base qwen --source original --steps 32 --context 512 --eval-tokens 512 --dev-per-topic 2 --learning-rate 2e-5 --train-seed 73 --minutes 40 --allow-download --out artifacts/gain-audit
         env:
           OMP_NUM_THREADS: '2'
           TOKENIZERS_PARALLELISM: 'false'
           HF_HUB_DISABLE_TELEMETRY: '1'
+      - name: Require completed paired evaluation
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path("artifacts/gain-audit/metrics.json").read_text(encoding="utf-8"))
+          if result["status"] != "completed_development" or result["steps"] != 32:
+              raise SystemExit(f"Incomplete gain experiment: {result['stop_reason']} ({result['steps']}/32 updates)")
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:

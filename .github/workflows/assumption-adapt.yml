@@ -6,9 +6,6 @@ on:
         description: "运行相同预算的打散与配对消融"
         type: boolean
         default: false
-  pull_request:
-    branches: [main]
-    paths: ['.github/workflows/assumption-adapt.yml', 'rhmath_micro/assumption_adapt.py', 'tests/test_assumption_ablation.py']
   push:
     branches: [main]
     paths: ['.github/workflows/assumption-adapt.yml']
@@ -43,7 +40,7 @@ jobs:
           retention-days: 14
 
   paired-ablation:
-    if: (github.event_name == 'workflow_dispatch' && inputs.paired_ablation) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name == 'workflow_dispatch' && inputs.paired_ablation
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:

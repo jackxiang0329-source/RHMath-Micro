@@ -77,6 +77,7 @@ def main():
     p.add_argument("--source",choices=("original","openmath"),default="original")
     p.add_argument("--blocked");p.add_argument("--device",choices=("auto","cpu","cuda"),default="auto")
     p.add_argument("--precision",choices=("lora","qlora"),default="lora")
+    p.add_argument("--cpu-dtype",choices=("float32","bfloat16"),default="float32")
     p.add_argument("--steps",type=int,default=32);p.add_argument("--context",type=int,default=1024)
     p.add_argument("--minutes",type=int,default=30);p.add_argument("--eval-tokens",type=int,default=512)
     p.add_argument("--out",required=True);p.add_argument("--allow-download",action="store_true")
@@ -100,6 +101,7 @@ def main():
     device="cuda" if a.device=="auto" and torch.cuda.is_available() else "cpu" if a.device=="auto" else a.device
     if device=="cuda" and not torch.cuda.is_available():raise RuntimeError("no GPU assigned; stop instead of silent CPU fallback")
     if a.precision=="qlora" and device!="cuda":raise RuntimeError("QLoRA requires GPU")
+    if a.cpu_dtype!="float32" and device!="cpu":p.error("--cpu-dtype requires CPU")
     if a.local_guard and (device!="cpu" or a.base!="qwen" or a.precision!="lora"):
         raise ValueError("guarded local pilot only supports Qwen CPU LoRA")
     if a.stop_file and not a.local_guard:raise ValueError("stop file requires local guard")
@@ -121,7 +123,10 @@ def main():
     if guard():raise RuntimeError("local resource guard before load")
     name,rev,arch=MODELS[a.base]
     kw=dict(revision=rev,trust_remote_code=False,local_files_only=not a.allow_download)
-    dtype=torch.float32 if device=="cpu" else torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    if device=="cpu":
+        dtype=torch.bfloat16 if a.cpu_dtype=="bfloat16" else torch.float32
+    else:
+        dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
     load=dict(torch_dtype=dtype,low_cpu_mem_usage=True,**kw)
     if a.precision=="qlora":
         load.update(quantization_config=BitsAndBytesConfig(load_in_4bit=True,bnb_4bit_quant_type="nf4",bnb_4bit_use_double_quant=True,bnb_4bit_compute_dtype=dtype),device_map={"":0})
@@ -197,9 +202,19 @@ def main():
         (tmp/"metrics.json").write_text(json.dumps(record,indent=2),encoding="utf-8");tmp.rename(stage)
         return stage,record
     reason=None
+    budget_reason=None
+    baseline_seconds=sum(r["seconds"] for r in before)
+    reserve=max(60, baseline_seconds*1.2)
+    available_after_baseline=remaining()
     for r,prefix,target in fit:
         reason=guard()
-        if reason or remaining()<=max(60,sum(r["seconds"] for r in before)*1.2) or len(before)!=len(dev):break
+        if reason:break
+        if len(before)!=len(dev):
+            budget_reason="baseline_incomplete"
+            break
+        if remaining()<=reserve:
+            budget_reason="evaluation_time_reserve"
+            break
         ids=torch.tensor([prefix+target],device=device);labels=torch.tensor([[-100]*len(prefix)+target],device=device)
         opt.zero_grad(set_to_none=True);loss=model(input_ids=ids,labels=labels,use_cache=False).loss
         if not torch.isfinite(loss):raise RuntimeError("nonfinite loss")
@@ -214,10 +229,19 @@ def main():
     training_seconds=time.monotonic()-training_start
     model.gradient_checkpointing_disable()
     after=evaluate() if latest and not reason else []
-    summary=dict(status="partial",stop_reason=reason or ("time_budget" if remaining()<=0 else None),steps=len(losses),target_tokens=targets,training_seconds=training_seconds,
+    summary=dict(status="partial",stop_reason=reason or budget_reason or ("time_budget" if remaining()<=0 else None),steps=len(losses),target_tokens=targets,training_seconds=training_seconds,
+                 baseline_seconds=baseline_seconds,evaluation_reserve_seconds=reserve,
+                 available_seconds_after_baseline=available_after_baseline,
+                 after_seconds=sum(r["seconds"] for r in after),
                  latest_stage=latest[0].name if latest else None,weight_sha256=latest[1]["weight_sha256"] if latest else None,
                  before=before,after=after,peak_cuda_allocated_bytes=torch.cuda.max_memory_allocated() if device=="cuda" else None,
                  promotion="not_approved")
+    if device=="cpu":
+        try:
+            import resource
+            summary["peak_rss_kib_linux"]=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        except ImportError:
+            summary["peak_rss_kib_linux"]=None
     from .training_gain import assess_gain
     summary["gain_gate"]=assess_gain(before,after,manifest["dev_keys"])
     if len(before)==len(after)==len(dev) and len(losses)==a.steps and not reason:
