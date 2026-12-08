@@ -41,7 +41,7 @@ OpenR1第二阶段扫描4000、候选1226；截断1→1，生成393.74→373.33�
 
 ## 4. 最新运行状态
 
-截至本次文档整理查询：[Linux基础CI](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48043690642)和[Windows专项CI](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48043690574)均成功；[保守微调真实实验](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48043690560)仍运行中，尚无新权重结果。Windows真机和Kaggle/Colab GPU均未完成验证。文档整理不重启或取消训练。
+截至本次文档整理查询：[Linux基础CI](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48043690642)和[Windows专项CI](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48043690574)均成功；[保守微调真实实验](https://github.com/jackxiang0329-source/RHMath-Micro/actions/runs/48043690560)已结束失败：收益门槛单元测试通过，但训练入口因 PyTorch 缺少 `float8_e8m0fnu` 属性而退出（依赖兼容性问题），无新增数学训练成绩或可晋级权重。下一轮优先定位兼容依赖并验证真实训练入口。Windows真机和Kaggle/Colab GPU均未完成验证。文档整理不重启或取消训练。
 
 ## 5. 历史原始报告索引
 
