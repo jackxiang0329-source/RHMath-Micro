@@ -1,0 +1,65 @@
+name: Proof V2 independent replay and precision comparison
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/proof-v2-replay.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        dtype: [float32, bfloat16]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Confirm fixed source runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api repos/${{ github.repository }}/actions/artifacts/16152351614 --jq .digest)" = sha256:ac041cd94fcfd9f982ee697b36c6e03dad21b04c9c9a41d2de5c0a0ed7cb374d
+          test "$(gh api repos/${{ github.repository }}/actions/artifacts/16148084703 --jq .digest)" = sha256:a416096659ad481b2e47806692652e4e995d90eb34b1163490e72716008f84ee
+      - uses: actions/download-artifact@v4
+        with:
+          name: herald-verified-5fa3137316c4c33f4322f86a871e2b929c939c4a
+          run-id: 48019597385
+          github-token: ${{ github.token }}
+          path: artifacts/source
+      - uses: actions/download-artifact@v4
+        with:
+          name: herald-expand-cf4e72cef7ea04bf519f946bda0542c98131ef52
+          run-id: 48023950656
+          github-token: ${{ github.token }}
+          path: artifacts/model
+      - run: python -m unittest discover -s tests -p 'test_proof_v2_replay.py' -v
+      - run: python -m pip install pyarrow==19.0.1
+      - name: Install pinned original Mathlib
+        run: |
+          curl -fsSL https://elan.lean-lang.org/elan-init.sh -o /tmp/elan-init.sh
+          sh /tmp/elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          git clone --depth 1 --branch v4.11.0 https://github.com/leanprover-community/mathlib4.git "$RUNNER_TEMP/mathlib11"
+          test "$(git -C "$RUNNER_TEMP/mathlib11" rev-parse HEAD)" = 20c73142afa995ac9c8fb80a9bb585a55ca38308
+      - name: Fetch cache
+        working-directory: ${{ runner.temp }}/mathlib11
+        run: lake exe cache get
+      - run: curl -fsSL --retry 2 --max-time 120 --max-filesize 100000000 https://huggingface.co/datasets/FrenzyMath/Herald_proofs/resolve/2d31b459df74d730bff85682de237d894b4eecfa/data/train-00000-of-00001.parquet -o "$RUNNER_TEMP/herald.parquet"
+      - run: python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -r requirements-compare.txt
+      - run: python -m rhmath_micro.proof_v2_replay --input "$RUNNER_TEMP/herald.parquet" --source artifacts/source --adapter artifacts/model --mathlib "$RUNNER_TEMP/mathlib11" --dtype ${{ matrix.dtype }} --out artifacts/replay.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-v2-replay-${{ matrix.dtype }}-${{ github.sha }}
+          path: artifacts/replay.json
+          if-no-files-found: error
+          retention-days: 14
