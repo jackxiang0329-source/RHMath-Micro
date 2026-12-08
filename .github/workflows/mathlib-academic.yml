@@ -1,0 +1,43 @@
+name: Mathlib academic proof verification
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['lean/AcademicMathlib.lean','.github/workflows/mathlib-academic.yml']
+permissions:
+  contents: read
+concurrency:
+  group: academic-mathlib
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Lean and Mathlib
+        run: |
+          curl -fsSL https://elan.lean-lang.org/elan-init.sh -o /tmp/elan-init.sh
+          sh /tmp/elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          git clone --depth 1 --branch v4.19.0 https://github.com/leanprover-community/mathlib4.git "$RUNNER_TEMP/mathlib"
+          test "$(git -C "$RUNNER_TEMP/mathlib" rev-parse HEAD)" = c44e0c8ee63ca166450922a373c7409c5d26b00b
+      - name: Fetch selected compiled dependencies
+        working-directory: ${{ runner.temp }}/mathlib
+        run: |
+          lake exe cache get Mathlib/Analysis/Normed/Group/Basic.lean Mathlib/Analysis/Normed/Module/Basic.lean Mathlib/Data/Real/Basic.lean Mathlib/Tactic/Linarith.lean Mathlib/Tactic/Ring.lean
+      - name: Verify theorem proofs and axiom dependencies
+        working-directory: ${{ runner.temp }}/mathlib
+        run: |
+          set -o pipefail
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
+          lake env lean "$GITHUB_WORKSPACE/lean/AcademicMathlib.lean" 2>&1 | tee "$GITHUB_WORKSPACE/artifacts/mathlib.log"
+          if grep -E "sorryAx|declaration uses 'sorry'" "$GITHUB_WORKSPACE/artifacts/mathlib.log"; then exit 1; fi
+          test "$(grep -Ec "'rh_[^']+' (depends on axioms|does not depend on any axioms)" "$GITHUB_WORKSPACE/artifacts/mathlib.log")" = 8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mathlib-proof-${{ github.sha }}
+          path: artifacts/mathlib.log
+          if-no-files-found: ignore
+          retention-days: 14
