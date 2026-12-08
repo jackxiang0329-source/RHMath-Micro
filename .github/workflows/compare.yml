@@ -1,0 +1,38 @@
+name: Balanced model comparison
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/compare.yml']
+permissions:
+  contents: read
+concurrency:
+  group: micro-compare
+  cancel-in-progress: false
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        base: [qwen, minicpm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -r requirements-compare.txt
+      - run: python -m pip freeze
+      - run: OMP_NUM_THREADS=2 python -m unittest discover -s tests -v
+      - run: python -m rhmath_micro.compare --base ${{ matrix.base }} --out artifacts/compare --train-per-topic 2 --dev-per-topic 1
+        env:
+          OMP_NUM_THREADS: '2'
+          HF_HUB_DISABLE_TELEMETRY: '1'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compare-${{ matrix.base }}-${{ github.sha }}
+          path: artifacts/compare/
+          if-no-files-found: error
+          retention-days: 14
