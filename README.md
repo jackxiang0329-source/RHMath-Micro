@@ -38,3 +38,11 @@
 - [真实新增评测与修复记录](docs/progress/2026-12-08-COMPOSITE-KNOWLEDGE.md)
 
 课程模块现为 29 类受控运算；新旧公开开发样例 41/41，拒答 15/15；专项课程 29 项、知识索引 4 项、已核实完整基础 77 项测试通过。新高阶文本 P50 1.595 ms，结构化综合 P50 0.890 ms，非神经模型、非盲测、非 Windows 真机结果。真实私有知识索引与一般数学语义规划仍待完成。
+
+## Mathlib 与多变量数学证明
+- [Mathlib4 本科研究生证明](docs/MATHLIB-ACADEMIC.zh-CN.md)
+- [多变量多项式证明证书](docs/POLYNOMIAL-PROOF.zh-CN.md)
+- [外部本科与博士证明评测](docs/EXTERNAL-PROOF-BENCHMARK.zh-CN.md)
+- [本轮实测与错误修复](docs/progress/2026-12-08-MATHLIB-PROOF.md)
+
+Mathlib 4.19.0 真实核验八个一般性命题，无 sorryAx。32 类受控课程运算含三类多项式证明操作；已核实完整 86 项测试通过。MA-ProofBench 200 条实际数据完整性审计通过，但尚无模型证明成绩。未改变既有隐私和训练隔离原则。
