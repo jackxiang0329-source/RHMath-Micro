@@ -2,6 +2,7 @@
 import argparse,hashlib,itertools,json,re,shutil,sqlite3,tempfile,time
 from pathlib import Path
 from collections import Counter
+from contextlib import closing
 from .openmath_distill import blocked_keys,qkey
 from .math_backbone_probe import terminal,RATIONAL,TEXFRAC
 from .public_corpus import SOURCES,admit
@@ -41,7 +42,7 @@ def connect(root):
 
 def stats(root):
     if not db_path(root).is_file():return {}
-    with sqlite3.connect(db_path(root),timeout=2) as db:
+    with closing(sqlite3.connect(db_path(root),timeout=2)) as db:
         counts=dict(db.execute("SELECT origin,count(*) FROM records GROUP BY origin"))
         shards={k:dict(total=n,complete=d,scanned=c,raw_bytes=b) for k,n,d,c,b in db.execute("SELECT kind,count(*),sum(done),sum(cursor),sum(size) FROM shards GROUP BY kind")}
         return dict(accepted=counts,shards=shards,quality={k:n for k,n in db.execute("SELECT tier,count(*) FROM records GROUP BY tier")},rejected={k+":"+r:n for k,r,n in db.execute("SELECT kind,reason,n FROM rejected")})
@@ -159,8 +160,10 @@ def process_shard(db,kind,path,rows,blocked,stop,root):
     if done:return True
     iterator=iter(rows)
     try:
-        for _ in range(cursor):
-            if next(iterator,None) is None:raise ValueError("shard shorter than cursor")
+        sentinel=object()
+        for i in range(cursor):
+            if i%BATCH==0 and stop and stop.exists():return False
+            if next(iterator,sentinel) is sentinel:raise ValueError("shard shorter than cursor")
         while True:
             if stop and stop.exists():return False
             if shutil.disk_usage(root).free<20*GIB:raise RuntimeError("磁盘剩余不足20GiB，已保留已提交批次")
@@ -181,7 +184,12 @@ def scan(root,stop):
     db=connect(root)
     try:
         blocked,_=exclusion(root,db);api=HfApi()
-        sources={k:register(db,k,api) for k in CATALOG}
+        sources={};errors={}
+        for k in CATALOG:
+            try:sources[k]=register(db,k,api)
+            except Exception as exc:
+                errors[k]=type(exc).__name__
+                print(json.dumps(dict(status="source_registration_failed",source=k,error=str(exc)),ensure_ascii=False),flush=True)
         # 各来源轮流处理一个分片，避免先把千万条单一来源灌满磁盘。
         while True:
             pending=False
@@ -198,6 +206,7 @@ def scan(root,stop):
                 if not process_shard(db,kind,path,iter_rows(local,path,kind),blocked,stop,root):return
                 print(json.dumps(dict(status="shard_done",source=kind,**stats(root)),ensure_ascii=False),flush=True)
             if not pending:break
+        if errors:raise RuntimeError("部分来源登记失败："+", ".join(errors))
     finally:db.close()
 
 def import_private(root,manifest):

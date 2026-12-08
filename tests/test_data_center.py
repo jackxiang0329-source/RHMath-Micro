@@ -27,3 +27,27 @@ class DataCenterTest(unittest.TestCase):
         self.assertEqual(normalize(r,"numina",{qkey(r["problem"])})[1],"heldout")
         self.assertEqual(normalize(dict(instruction=r["problem"],output=r["solution"],source="data/CoT/camel_math.json"),"mathinstruct",set())[1],"subset_rights_or_format")
         self.assertEqual(normalize(dict(r,solution=r["solution"]+"\nmore text"),"numina",set())[1],"no_exact_terminal")
+
+    def test_freeze_verified_window(self):
+        from rhmath_micro.data_center import freeze
+        from rhmath_micro.public_corpus import verified_window,SOURCES
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/"tmp").mkdir()
+            db=connect(root)
+            name,rev,license=SOURCES["openmath"]
+            with db:
+                db.execute("INSERT INTO sources VALUES(?,?)",("openmath",json.dumps(dict(dataset=name,revision=rev,license=license))))
+                db.execute("INSERT INTO settings VALUES('excluded','fixture')")
+                for i in range(800):
+                    q="Compute an exact mathematical quantity for synthetic fixture "+str(i)
+                    if int(qkey(q)[:8],16)%5==0:continue
+                    s="This is a synthetic unit-test record, not mathematical training data.\nAnswer: 2"
+                    import hashlib
+                    item=dict(key=qkey(q),question=q,solution=s,answer="2",origin="openmath",problem_source="math",solution_sha256=hashlib.sha256(s.encode()).hexdigest(),tier="reference_agreement")
+                    db.execute("INSERT INTO records(key,origin,tier,payload) VALUES(?,?,?,?)",(item["key"],"openmath",item["tier"],json.dumps(item)))
+            db.close();freeze(root)
+            corpus=root/"public-corpus";m=json.loads((corpus/"manifest.json").read_text(encoding="utf-8"))
+            rows,_=verified_window(corpus,m["sha256"],0)
+            self.assertEqual(len(list(rows)),m["records"])
+            self.assertEqual(m["plan_steps"],256)
+            with self.assertRaises(ValueError):freeze(root)
