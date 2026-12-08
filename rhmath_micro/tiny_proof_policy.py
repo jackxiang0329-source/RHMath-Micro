@@ -15,7 +15,7 @@ def training_goals():
     rows=[]
     def add(family,goal):
         rows.append(dict(id=f"T{len(rows)+1:03d}",family=family,goal=goal))
-    for k in (2,4,7):
+    for k in (2,4,8):
         add("linear",f"(a b : Int) (h : a ≤ b) : {k}*a+1 ≤ {k}*b+1")
         add("linear",f"(a b : Nat) (h : a+{k}=b+{k}) : a=b")
         add("witness",f"(a b : Int) : ∃ k : Int, {k}*a+{k}*b = {k}*k")
