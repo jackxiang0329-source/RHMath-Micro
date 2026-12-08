@@ -37,7 +37,7 @@
       "after": 3
     }
   },
-  "scope": "公开形式化单策略生成及内核评分，非盲测或自然语言证明。BF16新进程已独立核验权重并复现全部37题内核状态，FP32新进程对照尚未验收。不作为通用默认模型，CI归档有限保留。",
+  "scope": "公开形式化单策略生成及内核评分，非盲测或自然语言证明。FP32新进程37/37文本与内核状态复现，BF16新进程35/37文本及37/37内核状态复现。BF16为专项实验部署候选，非通用默认模型；CI归档有限保留。",
   "independent_bf16": {
     "run_id": 48028516748,
     "job_id": 147347207818,
@@ -53,5 +53,25 @@
     "load_seconds": 13.977502081,
     "peak_rss_kib": 2649092,
     "scope": "BF16底座及PEFT默认适配器精度；CPU两线程，非Windows实测；无新题泛化测试。"
+  },
+  "independent_fp32": {
+    "run_id": 48028516748,
+    "job_id": 147347208221,
+    "total": 37,
+    "verified": 13,
+    "response_matches": 37,
+    "status_matches": 37,
+    "lost_success": 0,
+    "new_success": 0,
+    "generation_seconds": 68.030458522,
+    "verification_seconds": 50.953297651,
+    "load_seconds": 7.11516991,
+    "peak_rss_kib": 5124624,
+    "weight_sha256": "613bf029d8a5b8d103c5465bac13bb3302b025da63f7d4d3c35623fad2976e13"
+  },
+  "precision_comparison": {
+    "generation_reduction_pct": 34.70998889617039,
+    "peak_rss_reduction_pct": 48.30660747012854,
+    "scope": "相同冻结题目、权重、两线程与软件配置，独立GitHub托管Linux CPU任务，硬件/负载可能不同；不是受控同机测速、Windows或端到端加速承诺。"
   }
 }

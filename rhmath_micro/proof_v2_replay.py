@@ -48,7 +48,7 @@ def main():
     load_seconds=time.monotonic()-t
     result={k:evaluate(model,tok,v,a.mathlib) for k,v in sets.items()}
     changes={k:compare(report["after"][k],v) for k,v in result.items()}
-    output=dict(base=name,revision=rev,dtype=a.dtype,weight_sha256=WEIGHT,load_seconds=load_seconds,results=result,comparison_to_training_log=changes,scope="fresh process replay of 37 frozen public formal goals; not new blind test; BF16 base and PEFT default adapter dtype")
+    output=dict(base=name,revision=rev,dtype=a.dtype,weight_sha256=WEIGHT,load_seconds=load_seconds,results=result,comparison_to_training_log=changes,scope=f"fresh process replay of 37 frozen public formal goals; not new blind test; {a.dtype} base and PEFT default adapter dtype")
     try:
         import resource
         output["peak_rss_kib_linux"]=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
