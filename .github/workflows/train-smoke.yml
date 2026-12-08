@@ -1,0 +1,31 @@
+name: CPU training smoke
+on:
+  push:
+    branches: [main]
+    paths: ['rhmath_micro/**', 'tests/**', 'requirements.txt', '.github/workflows/train-smoke.yml']
+  pull_request:
+    paths: ['rhmath_micro/**', 'tests/**', 'requirements.txt', '.github/workflows/train-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: micro-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt --index-url https://download.pytorch.org/whl/cpu
+      - run: OMP_NUM_THREADS=2 python -m unittest discover -s tests -v
+      - run: python -m rhmath_micro.train --smoke --steps 30 --threads 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: micro-smoke-${{ github.sha }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14
