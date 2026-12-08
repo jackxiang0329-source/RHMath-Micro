@@ -18,9 +18,12 @@ jobs:
       - run: python -m pip install -r requirements-academic.txt
       - run: python -m unittest discover -s tests -p 'test_academic*.py' -v
       - run: python -m rhmath_micro.academic_eval
+      - run: python -m rhmath_micro.academic_mixed_eval
       - uses: actions/upload-artifact@v4
         with:
           name: academic-${{ github.sha }}
-          path: artifacts/academic.json
+          path: |
+            artifacts/academic.json
+            artifacts/academic-mixed.json
           if-no-files-found: error
           retention-days: 14
