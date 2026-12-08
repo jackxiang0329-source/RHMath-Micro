@@ -1,6 +1,14 @@
 name: Pure mathematical assumption understanding SFT
 on:
   workflow_dispatch:
+    inputs:
+      paired_ablation:
+        description: "运行相同预算的打散与配对消融"
+        type: boolean
+        default: false
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/assumption-adapt.yml', 'rhmath_micro/assumption_adapt.py', 'tests/test_assumption_ablation.py']
   push:
     branches: [main]
     paths: ['.github/workflows/assumption-adapt.yml']
@@ -8,6 +16,7 @@ permissions:
   contents: read
 jobs:
   train:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.paired_ablation)
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
@@ -30,5 +39,48 @@ jobs:
         with:
           name: assumption-adapt-${{ github.sha }}
           path: artifacts/assumption-adapt/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  paired-ablation:
+    if: (github.event_name == 'workflow_dispatch' && inputs.paired_ablation) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OMP_NUM_THREADS: '2'
+      TOKENIZERS_PARALLELISM: 'false'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements-academic.txt
+      - run: python -m unittest discover -s tests -p 'test_assumption*.py' -v
+      - run: python -m pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install "torch==2.9.1+cpu" -r requirements-compare.txt
+      - run: python -m pip check
+      - name: Equal-budget training and paired report
+        run: |
+          for order in shuffled paired; do
+            python -m rhmath_micro.assumption_adapt --base qwen --max-new 1024 --batch-order "$order" --out "artifacts/assumption-ablation/$order"
+          done
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from rhmath_micro.assumption_adapt import compare_orders
+          root = Path('artifacts/assumption-ablation')
+          reports = [json.loads((root / name / 'metrics.json').read_text(encoding='utf-8')) for name in ('shuffled', 'paired')]
+          report = json.dumps(compare_orders(*reports), ensure_ascii=False, indent=2)
+          (root / 'comparison.json').write_text(report, encoding='utf-8')
+          print(report)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: assumption-ablation-${{ github.sha }}
+          path: artifacts/assumption-ablation/
           if-no-files-found: ignore
           retention-days: 14
