@@ -32,3 +32,6 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\windows\install-loca
 [Colab Notebook](notebooks/RHMath-Micro-Colab.ipynb) · [Kaggle Notebook](notebooks/RHMath-Micro-Kaggle.ipynb) · [GitHub Actions](https://github.com/jackxiang0329-source/RHMath-Micro/actions)
 
 文档合并前的[完整历史快照](https://github.com/jackxiang0329-source/RHMath-Micro/tree/601bd14b557645ee264d15cd16640974616cf408/docs)保留全部原始说明和30份进度报告；不再为每轮实验新增Markdown。
+
+## 数学能力与高速推理同步主线
+GGUF量化、llama.cpp CPU推理、短推理蒸馏、量化前后数学能力对照均列P0，详见[研发总纲](docs/DEVELOPMENT.zh-CN.md)与[训练手册](docs/LOCAL-TRAINING.zh-CN.md)。真实数学正确率及完整证明优先，速度不以省略必要推导换取；当前量化性能尚待实际评测。

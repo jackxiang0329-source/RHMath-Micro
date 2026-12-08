@@ -1,0 +1,51 @@
+name: CPU GGUF mathematical accuracy and latency
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/gguf-math.yml']
+permissions:
+  contents: read
+jobs:
+  quantize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      OMP_NUM_THREADS: '2'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      TOKENIZERS_PARALLELISM: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements-academic.txt psutil
+      - run: python -m unittest discover -s tests -p 'test_gguf_bench.py' -v
+      - name: Build fixed CPU inference engine
+        run: |
+          git init "$RUNNER_TEMP/llama"
+          git -C "$RUNNER_TEMP/llama" remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C "$RUNNER_TEMP/llama" fetch --depth 1 origin 7750660a933495cf730681049e9e030855de319b
+          git -C "$RUNNER_TEMP/llama" checkout --detach FETCH_HEAD
+          cmake -S "$RUNNER_TEMP/llama" -B "$RUNNER_TEMP/llama/build" -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF
+          cmake --build "$RUNNER_TEMP/llama/build" --target llama-server llama-quantize -j 2
+      - name: Isolated conversion environment
+        run: |
+          python -m venv "$RUNNER_TEMP/convert"
+          "$RUNNER_TEMP/convert/bin/python" -m pip install -r "$RUNNER_TEMP/llama/requirements/requirements-convert_hf_to_gguf.txt" --index-url https://pypi.org/simple
+          "$RUNNER_TEMP/convert/bin/python" -m pip install sympy psutil
+          "$RUNNER_TEMP/convert/bin/python" -m rhmath_micro.gguf_prepare --llama "$RUNNER_TEMP/llama" --out "$RUNNER_TEMP/models" --allow-download
+      - name: Measure pure model mathematics on CPU
+        run: |
+          mkdir -p artifacts
+          cp "$RUNNER_TEMP/models/manifest.json" artifacts/conversion.json
+          python -m rhmath_micro.gguf_bench --server "$RUNNER_TEMP/llama/build/bin/llama-server" --f16 "$RUNNER_TEMP/models/model-f16.gguf" --q4 "$RUNNER_TEMP/models/model-q4.gguf" --manifest "$RUNNER_TEMP/models/manifest.json" --out artifacts/benchmark
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gguf-math-${{ github.sha }}
+          path: artifacts/
+          if-no-files-found: ignore
+          retention-days: 14

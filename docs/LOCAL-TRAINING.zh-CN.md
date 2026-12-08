@@ -73,3 +73,6 @@ Windows真实安装/运行、温度自动保护、精确恢复、独立权重择
 
 ### 0.8B蒸馏阶段保护
 公开Flash蒸馏实验支持 `--train-only` 与 `--minutes 20/30/40`，每2步保存完整阶段适配器及摘要；可与独立评测分离，避免后测挤占训练会话。原归档使用专门恢复入口进行同题前后配对评测，不自动采用权重。此为实验命令，不是Windows GUI默认选项；未证明0.8B比现有Lite/Core更快。阶段权重不能视为优化器精确恢复，未获独立收益前不得续训为主力。
+
+### CPU GGUF专项入口（P0）
+固定 llama.cpp 源码版本 `7750660a933495cf730681049e9e030855de319b`（[上游](https://github.com/ggml-org/llama.cpp/tree/7750660a933495cf730681049e9e030855de319b)），先构建CPU llama-server/llama-quantize，独立转换环境安装其固定requirements。`python -m rhmath_micro.gguf_prepare --llama <源码目录> --out <新非Git目录> --allow-download` 将固定公开Qwen2.5-Math-1.5B转换为F16再量化Q4_K_M并生成SHA256清单；默认只读缓存。`python -m rhmath_micro.gguf_bench --server <llama-server路径> --f16 <F16文件> --q4 <Q4文件> --manifest <清单> --out <新非Git目录> --threads 2` 运行同题本机loopback评测，禁外部工具、每次只加载一个模型，内存软限制及结束后关闭进程。Windows多配置CMake可能需将Release二进制整理至build/bin；尚未实测，不作为一键安装已达标。只归档指标、清单、逐题输出和日志，不上传大模型文件。此基准仅原始底座，量化前后结果不代表训练后模型；TTFT包括HTTP及首片段开销，需真机重复测速。
