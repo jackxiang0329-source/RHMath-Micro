@@ -18,3 +18,6 @@ python -m unittest discover -s tests -p 'test_academic*.py' -v
 python -m rhmath_micro.academic --request '{"operation":"linear_ode","parameters":{"a":2,"forcing":"2*x+1","initial":3}}'
 ```
 下一阶段：中文题面路由、非模板课程题评测、复杂函数定义域、统计分布、特征空间、数值残差和误差界、实分析与代数证明、模型负责规划和解题表达。限制推理成本，能直接工具核验的题不默认调用大模型。
+
+## 单机约束与长期挑战指标
+按用户确认的 [单机16GB研发规范](SINGLE-PC-16GB.zh-CN.md) 执行；保留上文阶段指标，长期挑战目标为中学98%、大学95%、研究生90%、高难完整证明85%，均非实际成绩。纯模型闭卷为核心；同题同预算对照 DeepSeek V4.1 Flash，分别记录证明质量、正确率、延迟及内存。先 Lite/Core、后条件性扩容，不以更多工具替代模型能力提升。

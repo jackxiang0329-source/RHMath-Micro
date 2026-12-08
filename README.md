@@ -2,6 +2,7 @@
 
 面向 16GB 内存电脑的中文数学专用模型研发。目标是通过真实、隔离评测挑战 DeepSeek V4.1 Flash；尚无超越结论。
 
+- [单机16GB研发与部署规范（最新）](docs/SINGLE-PC-16GB.zh-CN.md)
 - [研发总纲](docs/DEVELOPMENT.zh-CN.md) · [持续研发规范](AGENTS.md) · [实验账本](docs/EXPERIMENT-LEDGER.zh-CN.md)
 - [从零初始化实验](docs/EXPERIMENTS.zh-CN.md) · [开源底座 LoRA](docs/ADAPT.zh-CN.md) · [MiniCPM5 专项](docs/MINICPM5-RESEARCH.zh-CN.md)
 - [统一底座对照](docs/COMPARE.zh-CN.md) · [精确数学工具](docs/TOOL-BASELINE.zh-CN.md)
@@ -142,3 +143,7 @@ FP32/BF16独立重载37题均13通过、37内核状态一致；生成68.03→44.
 - [OpenR1首批实际训练权重](models/openr1-pilot.json)
 
 真实多步证明94步0/6→0/6，旧短证明7/19保留；16步DPO历史37题13→15但新增6、丢失4，暂不替代V2。OpenR1实际扫描4000、候选1226、真实16步20701监督token，4题2→2，无准确率增益。新定理假设96训练24开发6跨家族迁移课程审计通过，专项SFT与DPO固定权重新题迁移在途，165项基础测试通过。未验收64K实际生成、私有资料训练及通用数学能力。持续优先模型本体，避免以工具或代码测试成绩代替数学能力。
+
+
+## 单机16GB分级模型路线（用户确认）
+Lite 0.6B–1B 当前主线，Core 1.5B–2B 中长期主力候选，Advanced 3B–4B/Pro 7B–8B 条件性探索、量化部署。优先模型本体数学知识内化、过程推理与长证明；不默认增购硬件或算力。Windows/Linux 无依赖内存预检：`python -m rhmath_micro.resource_preflight --planned-gib 7 --reserve-gib 3`。预检不代表真实训练成功，详细预算、训练方法和 DeepSeek 对照见 [统一规范](docs/SINGLE-PC-16GB.zh-CN.md)。
