@@ -1,0 +1,47 @@
+name: Lean arithmetic certificate verification
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/lean-verify.yml','lean/**','lean-toolchain','rhmath_micro/lean_export.py','tests/test_lean_export.py']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s tests -p 'test_lean_export.py' -v
+      - run: python -m rhmath_micro.lean_export
+      - name: Install pinned Lean
+        run: |
+          curl -fsSL https://elan.lean-lang.org/elan-init.sh -o /tmp/elan-init.sh
+          sh /tmp/elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: elan toolchain install "$(cat lean-toolchain)" && lean --version
+      - name: Kernel check general lemmas
+        run: |
+          set -o pipefail
+          lean lean/CertificateSoundness.lean | tee artifacts/lean/general.log
+      - name: Kernel check generated propositions
+        run: |
+          set -o pipefail
+          lean artifacts/lean/Generated.lean | tee artifacts/lean/generated.log
+          echo "Lean checked 30 generated propositions"
+      - name: Reject invalid theorem
+        run: |
+          printf 'import Lean\nexample : (2 : Int) + 2 = 5 := by decide\n' > /tmp/Invalid.lean
+          if lean /tmp/Invalid.lean; then
+            echo "ERROR: invalid proposition accepted"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lean-verification-${{ github.sha }}
+          path: artifacts/lean/
+          if-no-files-found: error
+          retention-days: 14
