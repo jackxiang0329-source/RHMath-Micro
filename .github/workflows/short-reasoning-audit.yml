@@ -1,0 +1,38 @@
+name: Audit existing compact proof distillation artifacts
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements-academic.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: short-full-82d86867199898288582ba05d4898a9199924346
+          run-id: 48088413846
+          github-token: ${{ github.token }}
+          path: full
+      - uses: actions/download-artifact@v4
+        with:
+          name: short-concise-82d86867199898288582ba05d4898a9199924346
+          run-id: 48088413846
+          github-token: ${{ github.token }}
+          path: concise
+      - run: python -m rhmath_micro.short_reasoning_compare --full full/short --concise concise/short --out artifacts/comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: short-proof-comparison
+          path: artifacts/
+          if-no-files-found: ignore
+          retention-days: 14

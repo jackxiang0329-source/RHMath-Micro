@@ -21,10 +21,10 @@ def prompt(q):
     # Qwen2.5 ChatML原始提示；两精度完全一致，不插入参考答案。
     return "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n<|im_start|>user\n"+q+"\nFirst line: Answer: <exact integer or fraction>. Then give the essential mathematical justification in at most three short sentences. Do not repeat the question.<|im_end|>\n<|im_start|>assistant\nAnswer:"
 
-def parse_result(raw,case,seconds,ttft):
+def parse_result(raw,case,seconds,ttft,max_new=MAX_NEW):
     if raw.get("stop_type") not in ("eos","limit","word","none"):raise ValueError("unknown stop reason")
     timing=raw["timings"];tokens=timing["predicted_n"];ms=timing["predicted_ms"]
-    if type(tokens)is not int or not 0<=tokens<=MAX_NEW or not math.isfinite(ms) or ms<0 or not math.isfinite(seconds) or seconds<0:raise ValueError("invalid timings")
+    if type(tokens)is not int or not 0<=tokens<=max_new or not math.isfinite(ms) or ms<0 or not math.isfinite(seconds) or seconds<0:raise ValueError("invalid timings")
     complete=raw["stop_type"]=="eos" and not raw.get("truncated",False)
     text="Answer:"+raw["content"]
     return dict(key=case.key,domain=case.level,family=case.family,complete=complete,tokens=tokens,
@@ -50,7 +50,10 @@ def evaluate_pair(before,after,keys):
     # 更少的输出不等同硬件吞吐收益；拒绝终答正确性丢失及任一截断退化。
     old={r["key"]:r for r in before};new={r["key"]:r for r in after}
     lost=[k for k in keys if k in old and k in new and old[k]["answer_correct"] and not new[k]["answer_correct"]]
-    if lost:gate["decision"]="reject_regression";gate["reasons"].append("answer_only_correctness_lost")
+    if lost:
+        gate["observed_answer_only_lost"]=lost
+        if gate["decision"]!="incomplete":
+            gate["decision"]="reject_regression";gate["reasons"].append("answer_only_correctness_lost")
     return dict(gate=gate,answer_only_lost=lost,f16=a,q4=b,promotion="not_approved",
         scope="same llama.cpp engine and source checkpoint; public scalar development, not certified proofs; repeat on target Windows hardware")
 
@@ -109,11 +112,12 @@ class Server:
             try:self.proc.wait(timeout=5)
             except subprocess.TimeoutExpired:self.proc.kill();self.proc.wait()
         if self.log:self.log.close()
-    def generate(self,case):
-        payload=dict(prompt=prompt(case.question),n_predict=MAX_NEW,temperature=0,seed=42,
-                     cache_prompt=False,stream=True,t_max_predict_ms=45000)
+    def generate(self,case,*,rendered=None,max_new=MAX_NEW,max_seconds=45):
+        if type(max_new) is not int or not 1<=max_new<=512 or not 0<max_seconds<=60:raise ValueError("generation budget")
+        payload=dict(prompt=prompt(case.question) if rendered is None else rendered,n_predict=max_new,temperature=0,seed=42,
+                     cache_prompt=False,stream=True,t_max_predict_ms=int(max_seconds*1000))
         t=time.monotonic();ttft=None;parts=[];last=None
-        with self.request("/completion",payload,timeout=60) as resp:
+        with self.request("/completion",payload,timeout=min(65,max_seconds+10)) as resp:
             for line in resp:
                 self.guard()
                 if not line.startswith(b"data:"):continue
@@ -128,7 +132,7 @@ class Server:
                     last=row;break
         if last is None:raise RuntimeError("missing completion final event")
         last["content"]="".join(parts)
-        return parse_result(last,case,time.monotonic()-t,ttft)
+        return parse_result(last,case,time.monotonic()-t,ttft,max_new)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
