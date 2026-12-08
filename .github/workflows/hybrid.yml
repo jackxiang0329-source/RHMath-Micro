@@ -1,0 +1,40 @@
+name: Verified hybrid tool evaluation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hybrid.yml','rhmath_micro/hybrid*.py','tests/test_hybrid.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s tests -p 'test_hybrid.py' -v
+      - run: python -m rhmath_micro.hybrid_eval --out artifacts/hybrid/tool.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: certificate-search-qwen-48000559716
+          path: incoming/qwen
+          run-id: 48001580171
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: certificate-search-minicpm-48000559716
+          path: incoming/minicpm
+          run-id: 48001580171
+          github-token: ${{ github.token }}
+      - run: python -m rhmath_micro.hybrid_eval --search incoming/qwen/search.json --out artifacts/hybrid/qwen.json
+      - run: python -m rhmath_micro.hybrid_eval --search incoming/minicpm/search.json --out artifacts/hybrid/minicpm.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hybrid-${{ github.sha }}
+          path: artifacts/hybrid/
+          if-no-files-found: error
+          retention-days: 14
