@@ -1,0 +1,39 @@
+name: Frozen pure reasoning error audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/reasoning-error-audit.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements-academic.txt
+      - run: python -m unittest discover -s tests -p 'test_reasoning_error_audit.py' -v
+      - uses: actions/download-artifact@v4
+        with:
+          name: reasoning-answer-a1d171bffe71747f72a3cc8edeb4eb0e34fb19d2
+          run-id: 48017183777
+          github-token: ${{ github.token }}
+          path: artifacts/answer
+      - uses: actions/download-artifact@v4
+        with:
+          name: reasoning-reasoning-a1d171bffe71747f72a3cc8edeb4eb0e34fb19d2
+          run-id: 48017183777
+          github-token: ${{ github.token }}
+          path: artifacts/reasoning
+      - run: python -m rhmath_micro.reasoning_error_audit --answer artifacts/answer --reasoning artifacts/reasoning --out artifacts/audit.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reasoning-error-audit-${{ github.sha }}
+          path: artifacts/audit.json
+          if-no-files-found: error
+          retention-days: 14
