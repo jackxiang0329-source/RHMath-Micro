@@ -34,3 +34,17 @@ class PublicCorpusTest(unittest.TestCase):
         r=dict(problem=row["problem"],answer="2",source="math",generations=[row["generated_solution"]],is_reasoning_complete=[True],correctness_math_verify=[True],finish_reasons=["stop"])
         self.assertIsNotNone(admit(r,"openr1")[0])
         self.assertIsNone(admit(dict(r,correctness_math_verify=[False]),"openr1")[0])
+
+    def test_close_when_cap_reached(self):
+        closed=[]
+        def rows():
+            try:
+                yield self.row()
+                raise AssertionError("unexpected scan after cap")
+            finally:
+                closed.append(True)
+        with tempfile.TemporaryDirectory() as tmp:
+            stream=rows()
+            m=write_corpus([("openmath",stream,1)],set(),Path(tmp)/"corpus",1)
+            self.assertEqual(m["records"],1)
+            self.assertEqual(closed,[True])

@@ -50,16 +50,20 @@ def write_corpus(streams,blocked,out,cap):
         for kind,rows,quota in streams:
             if kind not in SOURCES or not 0<=quota<=cap:raise ValueError("source quota")
             if quota==0:continue
-            for row in rows:
-                scans[kind]+=1
-                item,why=admit(row,kind)
-                if why:reasons[kind+":"+why]+=1;continue
-                if item["key"] in seen:reasons[kind+":duplicate_or_blocked"]+=1;continue
-                if total%1024==0 and shutil.disk_usage(out).free<5*1024**3:raise RuntimeError("low disk")
-                seen.add(item["key"]);item["position"]=total
-                raw=(json.dumps(item,ensure_ascii=False,separators=(",",":"))+"\n").encode()
-                f.write(raw);h.update(raw);total+=1;counts[kind]+=1
-                if counts[kind]>=quota or total>=cap:break
+            try:
+                for row in rows:
+                    scans[kind]+=1
+                    item,why=admit(row,kind)
+                    if why:reasons[kind+":"+why]+=1;continue
+                    if item["key"] in seen:reasons[kind+":duplicate_or_blocked"]+=1;continue
+                    if total%1024==0 and shutil.disk_usage(out).free<5*1024**3:raise RuntimeError("low disk")
+                    seen.add(item["key"]);item["position"]=total
+                    raw=(json.dumps(item,ensure_ascii=False,separators=(",",":"))+"\n").encode()
+                    f.write(raw);h.update(raw);total+=1;counts[kind]+=1
+                    if counts[kind]>=quota or total>=cap:break
+            finally:
+                close=getattr(rows,"close",None)
+                if close:close()
             if total>=cap:break
     if not total:raise RuntimeError("no accepted records")
     (out/"train.jsonl.partial").rename(out/"train.jsonl")
@@ -70,6 +74,10 @@ def write_corpus(streams,blocked,out,cap):
     return report
 
 def build(out,blocked,cap,openmath_scan,r1_scan,split="train_1M",r1_config="default",extra_hashes=None):
+    import pyarrow as pa
+    # 限制Arrow线程池；主动关闭被提前截断的流，避免退出时后台线程仍活动。
+    pa.set_cpu_count(1)
+    pa.set_io_thread_count(1)
     from datasets import load_dataset
     from huggingface_hub import HfApi
     if not 0<=openmath_scan<=5000000 or not 0<=r1_scan<=132000 or not (openmath_scan or r1_scan):raise ValueError("scan budget")
@@ -89,6 +97,9 @@ def build(out,blocked,cap,openmath_scan,r1_scan,split="train_1M",r1_config="defa
         try:yield from itertools.islice(it,scan)
         finally:
             if hasattr(it,"close"):it.close()
+            del it,ds
+            import gc
+            gc.collect()
     # R1优先保留最多20%名额；若合格长链样本不足，OpenMath仍可补足总量。
     def streams():
         if r1_scan:yield "openr1",rows("openr1",r1_scan),max(1,cap//5) if openmath_scan else cap
