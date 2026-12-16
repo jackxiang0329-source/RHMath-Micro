@@ -39,3 +39,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\windows\install-loca
 GGUF量化、llama.cpp CPU推理、短推理蒸馏、量化前后数学能力对照均列P0，详见[研发总纲](docs/DEVELOPMENT.zh-CN.md)与[训练手册](docs/LOCAL-TRAINING.zh-CN.md)。真实数学正确率及完整证明优先，速度不以省略必要推导换取；当前量化性能尚待实际评测。
 
 便携数据中心：`START-TRAINING.bat` → 选择移动硬盘目录 → 下载/续扫全部 → 冻结训练窗口 → 开始/继续训练；五个公开源及人工审核自有仓库入口，逐批事务续扫，详见本地训练手册。全库扫描不等于全库已训练。
+
+## 公共 CPU 训练安装入口（2026-12-16）
+
+统一复用 [install-cpu-training](.github/actions/install-cpu-training/action.yml)：固定 CPU PyTorch 2.9.1、`requirements-local.txt` 与 `pip check` 三步保持原样。8 个工作流（`cpu-resume`、`flash-distill`、`flash-recover`、`logic-preference`、`proof-obligation`、`proof-condition`、`reasoning-repair`、`reasoning-replay`）不再各自复制安装步骤。不同依赖配置（如公开语料额外依赖或旧版适配实验）继续保留，不混用版本。整理前提交 `bf14b773b9f909a09950e6f68962f768f8389612`；逐份将公共入口展开为原命令，核对完整工作流文本一致。此次只整理配置，提交跳过 push CI 以避免重复启动耗时训练；未重新安装依赖或执行真实训练，不改变历史实验成绩。
