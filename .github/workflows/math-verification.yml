@@ -1,0 +1,45 @@
+name: Mathematical solver and certificate verification
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['rhmath_micro/academic*.py','tests/test_academic*.py','requirements-academic.txt','rhmath_micro/certificate*.py','rhmath_micro/export_certificates.py','tests/test_certificates.py','.github/workflows/math-verification.yml']
+permissions:
+  contents: read
+jobs:
+  academic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements-academic.txt
+      - run: python -m unittest discover -s tests -p 'test_academic*.py' -v
+      - run: python -m rhmath_micro.academic_eval
+      - run: python -m rhmath_micro.academic_mixed_eval
+      - uses: actions/upload-artifact@v4
+        with:
+          name: academic-${{ github.sha }}
+          path: |
+            artifacts/academic.json
+            artifacts/academic-mixed.json
+          if-no-files-found: error
+          retention-days: 14
+  certificates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s tests -p 'test_certificates.py' -v
+      - run: python -m rhmath_micro.export_certificates
+      - uses: actions/upload-artifact@v4
+        with:
+          name: certificates-${{ github.sha }}
+          path: artifacts/certificates/
+          if-no-files-found: error
+          retention-days: 14
